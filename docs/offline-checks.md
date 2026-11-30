@@ -1,8 +1,11 @@
 # Offline package journeys
 
 The B1 through B6 package, credential, read, write and catalogue checks run the installed npm tarball, never a TypeScript loader.
-They require Linux with user, PID, mount and network namespaces, iproute2, OpenSSL and a C compiler for process-interruption checks.
+They run in a loopback-only network namespace from [scripts/netns.ts](../scripts/netns.ts) and refuse to start outside one.
+The helper uses `unshare` with user, PID, mount and network namespaces and iproute2 when the host allows it, otherwise `docker run --network none`; see the [README](../README.md#development).
+The checks also need OpenSSL and a C compiler for process-interruption checks, which the Docker image provides.
 The namespace enables only loopback and contains the CLI, server, adapter and subprocesses.
+B1.02 proves it by requiring an outbound connection from a subprocess to fail with `ENETUNREACH`.
 Follow the [README setup](../README.md) to fetch the pinned npm dependencies once, then keep all journeys offline.
 The runner removes inherited credentials and packs and installs the executable in an empty temporary prefix.
 Discovery commands make zero vendor requests.
@@ -20,7 +23,7 @@ These cluster journeys use synthetic HTTPS boundaries and accept only the native
 
 ```sh
 npm test
-node --test tests/journey.test.ts tests/vendor.test.ts tests/private-file.test.ts
+node scripts/netns.ts node --test tests/journey.test.ts tests/vendor.test.ts tests/private-file.test.ts
 npm run typecheck
 npm run check:generated
 ```

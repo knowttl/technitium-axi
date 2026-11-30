@@ -7,16 +7,9 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-if (process.argv.at(-1) !== '--namespace') {
-  // Match the offline journeys: children inherit a namespace with no outbound interface.
-  execFileSync('unshare', ['--user', '--map-root-user', '--net', '--pid', '--fork', '--mount-proc',
-    '--kill-child=SIGTERM', process.execPath, fileURLToPath(import.meta.url), '--namespace'],
-  { cwd: root, stdio: 'inherit', timeout: 30_000 });
-  process.exit(0);
-}
 const interfaces = readFileSync('/proc/net/dev', 'utf8').split('\n').slice(2)
   .filter(line => line.includes(':')).map(line => line.split(':')[0]!.trim());
-assert.deepEqual(interfaces, ['lo'], 'Only loopback may exist');
+assert.deepEqual(interfaces, ['lo'], 'Run the package contract in a loopback-only network namespace through npm run test:contract');
 
 // Published source paths pinned by the package admission contract.
 const modules = ['cli', 'catalogue', 'read-contracts', 'archive-contract', 'reads', 'vendor',

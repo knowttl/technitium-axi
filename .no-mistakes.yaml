@@ -1,7 +1,7 @@
 no_ci: true
 commands:
-  prepare: npm ci --prefer-offline --ignore-scripts
-  test: npm test && node --test tests/journey.test.ts tests/vendor.test.ts tests/private-file.test.ts && npm run check:journey -- --task B1.01 --paths native --offline && npm run check:journey -- --task B1.02 --paths native --offline
+  prepare: npm ci --prefer-offline --ignore-scripts && npm install --prefer-offline --ignore-scripts --no-package-lock --dry-run --prefix "$(mktemp -d)" $(node -p "Object.entries(require('./package.json').dependencies).map(d => d.join('@')).join(' ')")
+  test: TECHNITIUM_AXI_TEST_REQUIRE_NETNS=1 node scripts/netns.ts sh -c 'npm test && node --test tests/journey.test.ts tests/vendor.test.ts tests/private-file.test.ts && npm run check:journey -- --task B1.01 --paths native --offline && npm run check:journey -- --task B1.02 --paths native --offline'
   lint: npm run typecheck && npm run check:generated
 review:
   path_instructions:
