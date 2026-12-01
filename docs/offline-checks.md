@@ -16,7 +16,12 @@ The namespace enables only loopback and contains the CLI, server, adapter and su
 B1.02 verifies kernel egress denial by requiring a subprocess connection to `192.0.2.1:443` to fail with `ENETUNREACH`.
 Follow the [README setup](../README.md#development) before running the offline checks.
 
-The runner removes inherited credentials and packs and installs the executable in an empty temporary prefix.
+The runner removes inherited credentials and installs the packed executable in an empty temporary prefix.
+It packs once per source tree digest and reuses that tarball from `node_modules/.cache/technitium-axi-pack` until any file outside `.git`, `node_modules` and `*.tgz` changes or the Node version differs.
+A cached tarball whose SHA-256 no longer matches its recorded digest fails the journey.
+The package contract still packs on every run, so the publication `prepack` build and generated-contract check run each time.
+Packaged CLI processes share a Node compile cache inside the journey's temporary root, which is removed with it.
+The interrupted configuration write checks disable that cache so the injected file boundaries match only product writes.
 Discovery commands make zero vendor requests.
 B1.02 and the credential journeys start two disposable HTTPS boundaries with synthetic identities.
 Status and session fixtures follow the vendor top-level JSON response shapes.

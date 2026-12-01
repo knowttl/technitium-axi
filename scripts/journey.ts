@@ -3,7 +3,7 @@ import type { ChildProcess } from 'node:child_process';
 import type { RunOptions, RunResult, DiscoveryOutput } from './journey-types.ts';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, realpath, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, loadavg, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -76,6 +76,68 @@ async function run(executable: string, argv: string[], options: RunOptions = {})
   return result;
 }
 
+interface PackedPackage {
+  pack: { filename: string; version: string; integrity: string; files: { path: string }[] };
+  pins: Record<string, string>; sha256: string; tarball: string;
+}
+const packCache = join(root, 'node_modules', '.cache', 'technitium-axi-pack');
+const sha256Of = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+async function treeDigest(): Promise<string> {
+  const digest = createHash('sha256').update(`${process.version}\0`);
+  const walk = async (directory: string): Promise<void> => {
+    for (const name of (await readdir(join(root, directory))).sort()) {
+      const path = join(directory, name);
+      if (['.git', 'node_modules'].includes(path) || name.endsWith('.tgz')) continue;
+      const status = await stat(join(root, path));
+      if (status.isDirectory()) await walk(path);
+      else {
+        const bytes = await readFile(join(root, path));
+        digest.update(`${path}\0${status.mode}\0${bytes.length}\0`).update(bytes);
+      }
+    }
+  };
+  await walk('');
+  return digest.digest('hex');
+}
+async function readPacked(entry: string): Promise<PackedPackage | undefined> {
+  let metadata;
+  try {
+    metadata = JSON.parse(await readFile(join(entry, 'pack.json'), 'utf8')) as Omit<PackedPackage, 'tarball'>;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+  const tarball = join(entry, metadata.pack.filename);
+  assert.equal(sha256Of(await readFile(tarball)), metadata.sha256, `Cached package changed; remove ${packCache}`);
+  return { ...metadata, tarball };
+}
+async function packOnce(env: NodeJS.ProcessEnv): Promise<PackedPackage> {
+  const digest = await treeDigest();
+  const entry = join(packCache, digest);
+  const cached = await readPacked(entry);
+  if (cached) return cached;
+  await mkdir(packCache, { recursive: true });
+  const staging = await mkdtemp(join(packCache, '.staging-'));
+  try {
+    const packed = await run('npm', ['pack', '--offline', '--json', '--pack-destination', staging], { env });
+    assert.equal(packed.code, 0, packed.stderr);
+    const pack = JSON.parse(packed.stdout.slice(packed.stdout.indexOf('[\n')))[0] as PackedPackage['pack'];
+    const pins = Object.fromEntries(await Promise.all(pack.files.map(async ({ path }) =>
+      [path, sha256Of(await readFile(join(root, path)))])));
+    const sha256 = sha256Of(await readFile(join(staging, pack.filename)));
+    await writeFile(join(staging, 'pack.json'), JSON.stringify({ pack, pins, sha256 }));
+    await rename(staging, entry).catch((error: NodeJS.ErrnoException) => {
+      if (!['EEXIST', 'ENOTEMPTY'].includes(error.code!)) throw error;
+    });
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
+  for (const name of await readdir(packCache)) {
+    if (name !== digest && !name.startsWith('.')) await rm(join(packCache, name), { recursive: true, force: true });
+  }
+  return (await readPacked(entry))!;
+}
+
 const interfaces = (await readFile('/proc/net/dev', 'utf8')).split('\n').slice(2).filter(line => line.includes(':')).map(line => line.split(':')[0]!.trim());
 assert.deepEqual(interfaces, ['lo'], 'Run journeys in a loopback-only network namespace through npm run check:journey');
 const temporary = await mkdtemp(join(tmpdir(), 'technitium-journey-'));
@@ -94,7 +156,7 @@ try {
   const env = { PATH: `${dirname(process.execPath)}:/usr/local/bin:/usr/bin:/bin:/usr/sbin`,
     HOME: home, XDG_CONFIG_HOME: join(home, 'config'), XDG_STATE_HOME: join(home, 'state'),
     APPDATA: join(home, 'config'), LOCALAPPDATA: join(home, 'state'),
-    TMPDIR: temporary, NODE_DISABLE_COMPILE_CACHE: '1',
+    TMPDIR: temporary, NODE_COMPILE_CACHE: join(temporary, 'compile-cache'),
     npm_config_cache: join(temporary, 'cache'), npm_config_offline: 'true',
     npm_config_audit: 'false', npm_config_fund: 'false' };
   // Use the prepared npm cache only during offline installation;
@@ -105,13 +167,7 @@ try {
     const generated = await run('npm', ['run', 'check:generated'], { env: installEnvironment });
     assert.equal(generated.code, 0, generated.stdout + generated.stderr);
   }
-  const packed = await run('npm', ['pack', '--offline', '--json', '--pack-destination', temporary], { env: installEnvironment });
-  assert.equal(packed.code, 0, packed.stderr);
-  const pack = JSON.parse(packed.stdout.slice(packed.stdout.indexOf('[\n')))[0];
-  const tarball = join(temporary, pack.filename);
-  const sha256 = createHash('sha256').update(await readFile(tarball)).digest('hex');
-  const packagePins = closureTask ? Object.fromEntries(await Promise.all(pack.files.map(async ({ path }: { path: string }) =>
-    [path, createHash('sha256').update(await readFile(join(root, path))).digest('hex')]))) : undefined;
+  const { pack, pins: packagePins, sha256, tarball } = await packOnce(installEnvironment);
   const prefix = join(temporary, 'installed');
   const installed = await run('npm', ['install', '--prefix', prefix, '--offline', '--ignore-scripts', '--no-package-lock', tarball],
     { cwd: temporary, env: installEnvironment });
@@ -122,7 +178,7 @@ try {
   const setup = JSON.parse(await readFile(new URL('../tests/fixtures/setup.json', import.meta.url), 'utf8'));
   const invoke = (argv: string[]) => run(executable, argv, { cwd: home, env });
   if (closureTask) {
-    const result = await closureJourney({ temporary, env, run, executable, packageRoot, packagePins: packagePins! });
+    const result = await closureJourney({ temporary, env, run, executable, packageRoot, packagePins });
     checks.push(...result.checks);
     expected = result.expected;
     audit = result.audit;
