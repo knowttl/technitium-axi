@@ -27,13 +27,20 @@ const runner = fileURLToPath(new URL('../scripts/journey.ts', import.meta.url));
 const isolated = process.platform === 'linux' && readFileSync('/proc/net/dev', 'utf8').trim().split('\n').slice(2)
   .map(line => line.split(':')[0]!.trim()).join() === 'lo';
 const namespaced = !isolated && 'runs below through scripts/netns.ts in a loopback-only network namespace';
+const cleanupTest = 'removes the installation root when a selected host path is unavailable';
+const cancellationTest = 'cancellation removes active journey roots and exits';
 
 test('journey runner tests pass in a loopback-only network namespace', { skip: isolated }, t => {
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
   const result = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/netns.ts', import.meta.url)),
-    'node', '--test', fileURLToPath(import.meta.url)], { encoding: 'utf8' });
+    'node', '--test', '--test-reporter=tap', fileURLToPath(import.meta.url)], { encoding: 'utf8', env });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
   const skipped = /^netns: skipped .*$/m.exec(result.stderr)?.[0];
   if (skipped) return t.skip(skipped);
-  assert.equal(result.status, 0, result.stdout + result.stderr);
+  for (const name of [cleanupTest, cancellationTest]) {
+    assert.match(result.stdout, new RegExp(`^ok \\d+ - ${name}$`, 'm'));
+  }
 });
 function start(args: string[], env = process.env) {
   const child = spawn(process.execPath, [runner, ...args], { env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -59,7 +66,7 @@ for (const args of [
   assert.equal(result.stdout, '');
 });
 
-test('removes the installation root when a selected host path is unavailable', { skip: namespaced }, async () => {
+test(cleanupTest, { skip: namespaced }, async () => {
   const temporary = await mkdtemp(join(tmpdir(), 'technitium-failure-'));
   try {
     const result = await start(['--task', 'B1.01', '--paths', 'artium', '--offline'],
@@ -73,7 +80,7 @@ test('removes the installation root when a selected host path is unavailable', {
   } finally { await rm(temporary, { recursive: true, force: true }); }
 });
 
-test('cancellation removes active journey roots and exits', { timeout: 30000, skip: namespaced }, async () => {
+test(cancellationTest, { timeout: 30000, skip: namespaced }, async () => {
   const temporary = await mkdtemp(join(tmpdir(), 'technitium-cancellation-'));
   const controller = new AbortController();
   const events = watch(temporary, { signal: controller.signal });

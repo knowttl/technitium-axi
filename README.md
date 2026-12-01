@@ -364,7 +364,11 @@ On a fresh npm cache, run `npm ci` and the dry-run install while online to cache
 
 ```sh
 npm ci
-npm install --prefer-offline --ignore-scripts --no-package-lock --dry-run --prefix "$(mktemp -d)" $(node -p "Object.entries(require('./package.json').dependencies).map(d => d.join('@')).join(' ')")
+(
+  prefix=$(mktemp -d) || exit
+  trap 'rm -rf -- "$prefix"' EXIT
+  npm install --prefer-offline --ignore-scripts --no-package-lock --dry-run --prefix "$prefix" $(node -p "Object.entries(require('./package.json').dependencies).map(d => d.join('@')).join(' ')")
+)
 npm run build
 npm run typecheck
 npm run check:generated
