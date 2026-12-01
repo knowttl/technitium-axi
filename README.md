@@ -360,17 +360,23 @@ Relative `caFile` paths resolve beside the config file that declares them; envir
 ## Development
 
 Use the Node version pinned in [.node-version](.node-version) and the npm version in the `packageManager` field of [package.json](package.json).
+On a fresh npm cache, run `npm ci` and the dry-run install while online to cache the runtime dependency metadata needed by the offline journeys and package contract.
 
 ```sh
 npm ci
+(
+  prefix=$(mktemp -d) || exit
+  trap 'rm -rf -- "$prefix"' EXIT
+  npm install --prefer-offline --ignore-scripts --no-package-lock --dry-run --prefix "$prefix" $(node -p "Object.entries(require('./package.json').dependencies).map(d => d.join('@')).join(' ')")
+)
 npm run build
 npm run typecheck
 npm run check:generated
 npm run check:journey -- --task B1.01 --paths native --offline
 ```
 
-Native checks run on Linux with `unshare`, `ip` and `openssl` installed.
-See [Offline package journeys](docs/offline-checks.md) for isolation, synthetic harness boundaries, cleanup and the full native and Artium checks.
+Native checks run on Linux in a loopback-only network namespace.
+See [Offline package journeys](docs/offline-checks.md) for Docker and `unshare` setup, skip behavior and the full native and Artium checks.
 See [CONTRIBUTING.md](CONTRIBUTING.md) for test-quality rules.
 Release automation runs `npm run test:release` and installs the packed package for CLI smoke checks.
 `npm test` also checks the packed file list, offline installation, CLI help/version, and published module imports in a network namespace.

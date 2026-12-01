@@ -11,7 +11,7 @@ export interface CatalogueCommand {
   archive?: typeof import('../src/archive-contract.ts').archiveContract;
 }
 export interface CatalogueOutput { commands: CatalogueCommand[] }
-export type RunOptions = Omit<SpawnOptions, 'stdio'> & { stdin?: string; forwardStderr?: boolean };
+export type RunOptions = Omit<SpawnOptions, 'stdio'> & { stdin?: string };
 export type Run = (executable: string, argv: string[], options?: RunOptions) => Promise<RunResult>;
 export type Environment = NodeJS.ProcessEnv & { XDG_CONFIG_HOME: string; XDG_STATE_HOME: string };
 export interface JourneyContext {

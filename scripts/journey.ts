@@ -17,8 +17,6 @@ import { closureJourney } from './closure-journey.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const args = process.argv.slice(2);
-const inside = args.at(-1) === '--namespace';
-if (inside) args.pop();
 let task: string | undefined;
 let paths: string[] | undefined;
 let offline = false;
@@ -36,181 +34,198 @@ assert.equal(operation, /^B[12]\.OP-/.test(task!) ? task!.slice(3) : undefined, 
 assert.ok(paths?.length && new Set(paths).size === paths.length && paths.every(path => ['native', 'artium'].includes(path)), 'Select --paths native,artium');
 assert.ok(offline, '--offline is required');
 
-const children = new Set<ChildProcess>();
+const children = new Map<ChildProcess, Promise<RunResult>>();
 const cancellation = new AbortController();
-for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => cancellation.abort());
+function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
+  if (!child.pid) return;
+  try {
+    process.kill(-child.pid, signal);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+  }
+}
+for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => {
+  if (cancellation.signal.aborted) return;
+  cancellation.abort();
+  for (const child of children.keys()) signalGroup(child, signal);
+});
 async function run(executable: string, argv: string[], options: RunOptions = {}): Promise<RunResult> {
-  const { stdin, forwardStderr, ...spawnOptions } = options;
+  cancellation.signal.throwIfAborted();
+  const { stdin, ...spawnOptions } = options;
   const child = spawn(executable, argv, { cwd: root, stdio: [stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
-    signal: cancellation.signal, ...spawnOptions });
+    ...spawnOptions, detached: true });
   if (child.stdin) { child.stdin.on('error', () => {}); child.stdin.end(stdin); }
-  children.add(child);
   let stdout = '';
   let stderr = '';
   let failure: Error | undefined;
   child.stdout!.on('data', bytes => { stdout += bytes; });
-  child.stderr!.on('data', bytes => { stderr += bytes; if (forwardStderr) process.stderr.write(bytes); });
-  return await new Promise((resolve, reject) => {
+  child.stderr!.on('data', bytes => { stderr += bytes; });
+  const finished = new Promise<RunResult>((resolve, reject) => {
     child.once('error', error => { failure = error; });
     child.once('close', (code, signal) => {
-      children.delete(child);
       if (failure) reject(failure);
       else if (signal) reject(new Error(`Journey child terminated: ${signal}`));
       else resolve({ code, stdout, stderr });
     });
+  }).finally(() => {
+    children.delete(child);
   });
+  children.set(child, finished);
+  const result = await finished;
+  cancellation.signal.throwIfAborted();
+  return result;
 }
 
-if (!inside) {
-  assert.equal(process.platform, 'linux', 'Offline journey requires Linux user/network namespaces and iproute2');
-  const result = await run('unshare', ['--user', '--map-root-user', '--net', '--pid', '--fork', '--mount-proc', '--kill-child=SIGTERM', 'sh', '-c',
-    'ip link set lo up && exec "$@"', 'journey', process.execPath, fileURLToPath(import.meta.url), ...args, '--namespace'], { forwardStderr: true });
-  process.stdout.write(result.stdout);
-  process.exitCode = result.code;
-} else {
-  // The kernel blocks egress for every descendant, including native subprocesses.
-  // A flag alone cannot opt out: verify the namespace has only loopback interfaces.
-  const interfaces = (await readFile('/proc/net/dev', 'utf8')).split('\n').slice(2).filter(line => line.includes(':')).map(line => line.split(':')[0]!.trim());
-  assert.deepEqual(interfaces, ['lo'], 'Journey namespace must contain only loopback');
-  const temporary = await mkdtemp(join(tmpdir(), 'technitium-journey-'));
-  let vendors;
-  const checks = [];
-  const identityTask = Object.hasOwn(credentialTasks, task!);
-  const readTask = readTasks.includes(task!);
-  const writeTask = writeTasks.includes(task!);
-  const closureTask = task === 'B6.01';
-  assert.ok(!(writeTask || closureTask) || !paths.includes('artium'), 'Hosted write admission is a separate release-candidate check; this journey proves the native path only');
-  let expected = (paths.includes('native') ? (writeTask ? 1 : readTask ? (task === 'B2.05' ? monitorTasks.length : task === 'B2.01' ? 2 : 1) : identityTask ? credentialTasks[task!]!.length : task === 'B1.02' ? 7 : 5) : 0) + (paths.includes('artium') ? (readTask ? 6 : identityTask ? 5 : 4) : 0);
-  let audit;
-  try {
-    const home = join(temporary, 'home');
-    await mkdir(home, { mode: 0o700 });
-    const env = { PATH: `${dirname(process.execPath)}:/usr/local/bin:/usr/bin:/bin:/usr/sbin`,
-      HOME: home, XDG_CONFIG_HOME: join(home, 'config'), XDG_STATE_HOME: join(home, 'state'),
-      APPDATA: join(home, 'config'), LOCALAPPDATA: join(home, 'state'),
-      TMPDIR: temporary, NODE_DISABLE_COMPILE_CACHE: '1',
-      npm_config_cache: join(temporary, 'cache'), npm_config_offline: 'true',
-      npm_config_audit: 'false', npm_config_fund: 'false' };
-    // Use the prepared npm cache only during offline installation;
-    // never expose the caller's home to the tool.
-    const cache = process.env.npm_config_cache ?? join(homedir(), '.npm');
-    const installEnvironment = { ...env, npm_config_cache: cache };
-    if (closureTask) {
-      const generated = await run('npm', ['run', 'check:generated'], { env: installEnvironment });
-      assert.equal(generated.code, 0, generated.stdout + generated.stderr);
-    }
-    const packed = await run('npm', ['pack', '--offline', '--json', '--pack-destination', temporary], { env: installEnvironment });
-    assert.equal(packed.code, 0, packed.stderr);
-    const pack = JSON.parse(packed.stdout.slice(packed.stdout.indexOf('[\n')))[0];
-    const tarball = join(temporary, pack.filename);
-    const sha256 = createHash('sha256').update(await readFile(tarball)).digest('hex');
-    const packagePins = closureTask ? Object.fromEntries(await Promise.all(pack.files.map(async ({ path }: { path: string }) =>
-      [path, createHash('sha256').update(await readFile(join(root, path))).digest('hex')]))) : undefined;
-    const prefix = join(temporary, 'installed');
-    const installed = await run('npm', ['install', '--prefix', prefix, '--offline', '--ignore-scripts', '--no-package-lock', tarball],
-      { cwd: temporary, env: installEnvironment });
-    assert.equal(installed.code, 0, installed.stderr);
-    const executable = join(prefix, 'node_modules', '.bin', 'technitium-axi');
-    const packageRoot = join(prefix, 'node_modules', '@knowttl', 'technitium-axi');
-    assert.equal(await realpath(executable), join(packageRoot, 'bin', 'technitium-axi.js'));
-    const setup = JSON.parse(await readFile(new URL('../tests/fixtures/setup.json', import.meta.url), 'utf8'));
-    const invoke = (argv: string[]) => run(executable, argv, { cwd: home, env });
-    if (closureTask) {
-      const result = await closureJourney({ temporary, env, run, executable, packageRoot, packagePins: packagePins! });
-      checks.push(...result.checks);
-      expected = result.expected;
-      audit = result.audit;
-    }
-    if (task === 'B1.02' || identityTask || readTask || writeTask) {
-      vendors = await fakeVendors(temporary);
-      await vendors.check();
-    }
-    if (paths.includes('native') && identityTask) {
-      checks.push(...await credentialJourney({ task: task!, temporary, env, run, executable, vendors: vendors! }));
-    }
-    if (paths.includes('native') && readTask) {
-      checks.push(...await readJourney({ task: task!, temporary, env, run, executable, vendors: vendors! }));
-    }
-    if (paths.includes('native') && writeTask) checks.push(...await writeJourney({ task: task!, temporary, env, run, executable, vendors: vendors! }));
-    if (paths.includes('native') && !identityTask && !readTask && !writeTask && !closureTask) {
-      for (const flag of ['--version', '-v', '-V']) {
-        const result = await invoke([flag]);
-        assert.deepEqual(result, { code: 0, stdout: `${setup.response.version}\n`, stderr: '' });
-      }
-      checks.push('native:installed-version');
-      const help = await invoke(['--help']);
-      assert.equal(help.code, 0, help.stderr);
-      assert.deepEqual((decode(help.stdout) as unknown as DiscoveryOutput).commands.map(command => command.command), setup.response.commands);
-      checks.push('native:offline-help');
-      const schema = await invoke(['schema', '--json']);
-      assert.equal(schema.code, 0, schema.stderr);
-      const profileSchema = JSON.parse(schema.stdout);
-      const ajv = new Ajv({ strict: true });
-      ajv.addKeyword({ keyword: 'x-secret', schemaType: 'boolean' });
-      const validate = ajv.compile(profileSchema);
-      assert.equal(validate(setup.seed.profile), true, JSON.stringify(validate.errors));
-      for (const invalid of [
-        { ...setup.seed.profile, token: 'inline-canary' },
-        { ...setup.seed.profile, unexpected: true },
-        { ...setup.seed.profile, origin: 'https://example.test/path' },
-        { ...setup.seed.profile, token: { env: 'INVALID-NAME' } },
-        { ...setup.seed.profile, token: { env: 'TOKEN', file: '/tmp/token' } },
-        { ...setup.seed.profile, writes: { allowWrites: true, operations: ['*'] } },
-      ]) assert.equal(validate(invalid), false);
-      assert.equal(profileSchema.properties.token['x-secret'], setup.expected.secretAnnotation);
-      assert.deepEqual(profileSchema, JSON.parse(await readFile(join(packageRoot, 'axi-credential.schema.json'), 'utf8')));
-      checks.push('native:credential-contract');
-      const inventory = await invoke(['inventory', '--json']);
-      assert.equal(inventory.code, 0, inventory.stderr);
-      const contract = JSON.parse(inventory.stdout);
-      assert.deepEqual(contract, JSON.parse(await readFile(join(packageRoot, 'command-inventory.json'), 'utf8')));
-      assert.deepEqual(contract.commands.map((command: { command: string }) => command.command), setup.response.commands);
-      for (const command of contract.commands) {
-        const result = await invoke([command.command, '--help']);
-        assert.equal(result.code, 0, result.stderr);
-        assert.equal((decode(result.stdout) as unknown as DiscoveryOutput).command, command.command);
-      }
-      checks.push('native:inventory-discovery');
-      for (const argv of [['--bogus'], ['schema', '--bogus'], ['bogus'], ['schema', 'extra'], ['--token=inline-canary']]) {
-        const result = await invoke(argv);
-        assert.equal(result.code, setup.expected.unknownFlagExit);
-        assert.equal((decode(result.stdout) as unknown as DiscoveryOutput).error.code, 'USAGE');
-        assert.ok(!`${result.stdout}${result.stderr}`.includes('inline-canary'));
-      }
-      for (const argv of [['zone', 'list', '--bogus', '1'], ['zone', 'list', '--bogus']]) {
-        const stray = (decode((await invoke(argv)).stdout) as unknown as DiscoveryOutput);
-        assert.equal(stray.error.code, 'USAGE');
-        assert.match(stray.help.join(' '), /--zones-per-page/, 'An unknown flag lists the selected command flags');
-      }
-      checks.push('native:usage-errors');
-      if (task === 'B1.02') {
-        checks.push('native:two-https-boundaries', 'native:kernel-egress-denied');
-        const result = await invoke(['inventory']);
-        assert.equal(result.code, 0, result.stderr);
-        assert.deepEqual((decode(result.stdout) as unknown as DiscoveryOutput).commands.map(command => command.command), setup.response.commands);
-        assert.equal(vendors!.traces.length, 2, 'Discovery must not contact vendor endpoints');
-      }
-    }
-    if (paths.includes('artium')) {
-      const { artiumJourney } = await import('./artium-journey.ts');
-      checks.push(...await artiumJourney({ temporary, sha256, env, run, packageRoot,
-        origins: vendors?.origins, vendors, task: task!, identityTask, readTask, signal: cancellation.signal }));
-    }
-    if (vendors && !identityTask && !readTask && !writeTask) assert.equal(vendors.traces.length, 2, 'Discovery must not contact either fake vendor');
-    assert.ok(checks.length > 0, 'Zero assertions executed');
-    assert.equal(checks.length, expected, 'Selected journey did not execute every expected case');
-    console.log(JSON.stringify({ task, paths, expected, actual: checks.length, failed: 0,
-      pending: 0, skipped: 0,
-      ...(audit ? { audit } : {}),
-      platformEvidence: { linux: 'native', windows: identityTask ? 'PENDING - native Windows verification deferred' : 'not selected' }, package: { version: pack.version, sha256, integrity: pack.integrity }, checks }));
-  } catch (error) {
-    console.log(JSON.stringify({ task, paths, expected, actual: checks.length, failed: 1,
-      pending: Math.max(0, expected - checks.length - 1), skipped: 0, error: (error as Error).message,
-      diagnostics: { load1: loadavg()[0], requests: vendors?.traces.map(({ elapsedMs, method, path, identity }) => ({ elapsedMs, method, path, identity })) ?? [] } }));
-    process.exitCode = 1;
-  } finally {
-    for (const child of children) child.kill('SIGKILL');
-    await vendors?.close();
-    await rm(temporary, { recursive: true, force: true });
+const interfaces = (await readFile('/proc/net/dev', 'utf8')).split('\n').slice(2).filter(line => line.includes(':')).map(line => line.split(':')[0]!.trim());
+assert.deepEqual(interfaces, ['lo'], 'Run journeys in a loopback-only network namespace through npm run check:journey');
+const temporary = await mkdtemp(join(tmpdir(), 'technitium-journey-'));
+let vendors;
+const checks = [];
+const identityTask = Object.hasOwn(credentialTasks, task!);
+const readTask = readTasks.includes(task!);
+const writeTask = writeTasks.includes(task!);
+const closureTask = task === 'B6.01';
+assert.ok(!(writeTask || closureTask) || !paths.includes('artium'), 'Hosted write admission is a separate release-candidate check; this journey proves the native path only');
+let expected = (paths.includes('native') ? (writeTask ? 1 : readTask ? (task === 'B2.05' ? monitorTasks.length : task === 'B2.01' ? 2 : 1) : identityTask ? credentialTasks[task!]!.length : task === 'B1.02' ? 7 : 5) : 0) + (paths.includes('artium') ? (readTask ? 6 : identityTask ? 5 : 4) : 0);
+let audit;
+try {
+  const home = join(temporary, 'home');
+  await mkdir(home, { mode: 0o700 });
+  const env = { PATH: `${dirname(process.execPath)}:/usr/local/bin:/usr/bin:/bin:/usr/sbin`,
+    HOME: home, XDG_CONFIG_HOME: join(home, 'config'), XDG_STATE_HOME: join(home, 'state'),
+    APPDATA: join(home, 'config'), LOCALAPPDATA: join(home, 'state'),
+    TMPDIR: temporary, NODE_DISABLE_COMPILE_CACHE: '1',
+    npm_config_cache: join(temporary, 'cache'), npm_config_offline: 'true',
+    npm_config_audit: 'false', npm_config_fund: 'false' };
+  // Use the prepared npm cache only during offline installation;
+  // never expose the caller's home to the tool.
+  const cache = process.env.npm_config_cache ?? join(homedir(), '.npm');
+  const installEnvironment = { ...env, npm_config_cache: cache };
+  if (closureTask) {
+    const generated = await run('npm', ['run', 'check:generated'], { env: installEnvironment });
+    assert.equal(generated.code, 0, generated.stdout + generated.stderr);
   }
+  const packed = await run('npm', ['pack', '--offline', '--json', '--pack-destination', temporary], { env: installEnvironment });
+  assert.equal(packed.code, 0, packed.stderr);
+  const pack = JSON.parse(packed.stdout.slice(packed.stdout.indexOf('[\n')))[0];
+  const tarball = join(temporary, pack.filename);
+  const sha256 = createHash('sha256').update(await readFile(tarball)).digest('hex');
+  const packagePins = closureTask ? Object.fromEntries(await Promise.all(pack.files.map(async ({ path }: { path: string }) =>
+    [path, createHash('sha256').update(await readFile(join(root, path))).digest('hex')]))) : undefined;
+  const prefix = join(temporary, 'installed');
+  const installed = await run('npm', ['install', '--prefix', prefix, '--offline', '--ignore-scripts', '--no-package-lock', tarball],
+    { cwd: temporary, env: installEnvironment });
+  assert.equal(installed.code, 0, installed.stderr);
+  const executable = join(prefix, 'node_modules', '.bin', 'technitium-axi');
+  const packageRoot = join(prefix, 'node_modules', '@knowttl', 'technitium-axi');
+  assert.equal(await realpath(executable), join(packageRoot, 'bin', 'technitium-axi.js'));
+  const setup = JSON.parse(await readFile(new URL('../tests/fixtures/setup.json', import.meta.url), 'utf8'));
+  const invoke = (argv: string[]) => run(executable, argv, { cwd: home, env });
+  if (closureTask) {
+    const result = await closureJourney({ temporary, env, run, executable, packageRoot, packagePins: packagePins! });
+    checks.push(...result.checks);
+    expected = result.expected;
+    audit = result.audit;
+  }
+  if (task === 'B1.02' || identityTask || readTask || writeTask) {
+    vendors = await fakeVendors(temporary);
+    await vendors.check();
+  }
+  if (paths.includes('native') && identityTask) {
+    checks.push(...await credentialJourney({ task: task!, temporary, env, run, executable, vendors: vendors! }));
+  }
+  if (paths.includes('native') && readTask) {
+    checks.push(...await readJourney({ task: task!, temporary, env, run, executable, vendors: vendors! }));
+  }
+  if (paths.includes('native') && writeTask) checks.push(...await writeJourney({ task: task!, temporary, env, run, executable, vendors: vendors! }));
+  if (paths.includes('native') && !identityTask && !readTask && !writeTask && !closureTask) {
+    for (const flag of ['--version', '-v', '-V']) {
+      const result = await invoke([flag]);
+      assert.deepEqual(result, { code: 0, stdout: `${setup.response.version}\n`, stderr: '' });
+    }
+    checks.push('native:installed-version');
+    const help = await invoke(['--help']);
+    assert.equal(help.code, 0, help.stderr);
+    assert.deepEqual((decode(help.stdout) as unknown as DiscoveryOutput).commands.map(command => command.command), setup.response.commands);
+    checks.push('native:offline-help');
+    const schema = await invoke(['schema', '--json']);
+    assert.equal(schema.code, 0, schema.stderr);
+    const profileSchema = JSON.parse(schema.stdout);
+    const ajv = new Ajv({ strict: true });
+    ajv.addKeyword({ keyword: 'x-secret', schemaType: 'boolean' });
+    const validate = ajv.compile(profileSchema);
+    assert.equal(validate(setup.seed.profile), true, JSON.stringify(validate.errors));
+    for (const invalid of [
+      { ...setup.seed.profile, token: 'inline-canary' },
+      { ...setup.seed.profile, unexpected: true },
+      { ...setup.seed.profile, origin: 'https://example.test/path' },
+      { ...setup.seed.profile, token: { env: 'INVALID-NAME' } },
+      { ...setup.seed.profile, token: { env: 'TOKEN', file: '/tmp/token' } },
+      { ...setup.seed.profile, writes: { allowWrites: true, operations: ['*'] } },
+    ]) assert.equal(validate(invalid), false);
+    assert.equal(profileSchema.properties.token['x-secret'], setup.expected.secretAnnotation);
+    assert.deepEqual(profileSchema, JSON.parse(await readFile(join(packageRoot, 'axi-credential.schema.json'), 'utf8')));
+    checks.push('native:credential-contract');
+    const inventory = await invoke(['inventory', '--json']);
+    assert.equal(inventory.code, 0, inventory.stderr);
+    const contract = JSON.parse(inventory.stdout);
+    assert.deepEqual(contract, JSON.parse(await readFile(join(packageRoot, 'command-inventory.json'), 'utf8')));
+    assert.deepEqual(contract.commands.map((command: { command: string }) => command.command), setup.response.commands);
+    for (const command of contract.commands) {
+      const result = await invoke([command.command, '--help']);
+      assert.equal(result.code, 0, result.stderr);
+      assert.equal((decode(result.stdout) as unknown as DiscoveryOutput).command, command.command);
+    }
+    checks.push('native:inventory-discovery');
+    for (const argv of [['--bogus'], ['schema', '--bogus'], ['bogus'], ['schema', 'extra'], ['--token=inline-canary']]) {
+      const result = await invoke(argv);
+      assert.equal(result.code, setup.expected.unknownFlagExit);
+      assert.equal((decode(result.stdout) as unknown as DiscoveryOutput).error.code, 'USAGE');
+      assert.ok(!`${result.stdout}${result.stderr}`.includes('inline-canary'));
+    }
+    for (const argv of [['zone', 'list', '--bogus', '1'], ['zone', 'list', '--bogus']]) {
+      const stray = (decode((await invoke(argv)).stdout) as unknown as DiscoveryOutput);
+      assert.equal(stray.error.code, 'USAGE');
+      assert.match(stray.help.join(' '), /--zones-per-page/, 'An unknown flag lists the selected command flags');
+    }
+    checks.push('native:usage-errors');
+    if (task === 'B1.02') {
+      const egress = await run(process.execPath, ['-e', "const socket = require('node:net').connect(443, '192.0.2.1');"
+        + "socket.setTimeout(5000, () => socket.destroy(new Error('timeout')));"
+        + "socket.once('connect', () => { process.stdout.write('connected'); socket.destroy(); });"
+        + "socket.once('error', error => process.stdout.write(error.code ?? error.message));"], { env });
+      assert.deepEqual(egress, { code: 0, stdout: 'ENETUNREACH', stderr: '' }, 'A descendant outbound connection must fail with ENETUNREACH');
+      checks.push('native:two-https-boundaries', 'native:kernel-egress-denied');
+      const result = await invoke(['inventory']);
+      assert.equal(result.code, 0, result.stderr);
+      assert.deepEqual((decode(result.stdout) as unknown as DiscoveryOutput).commands.map(command => command.command), setup.response.commands);
+      assert.equal(vendors!.traces.length, 2, 'Discovery must not contact vendor endpoints');
+    }
+  }
+  if (paths.includes('artium')) {
+    const { artiumJourney } = await import('./artium-journey.ts');
+    checks.push(...await artiumJourney({ temporary, sha256, env, run, packageRoot,
+      origins: vendors?.origins, vendors, task: task!, identityTask, readTask, signal: cancellation.signal }));
+  }
+  if (vendors && !identityTask && !readTask && !writeTask) assert.equal(vendors.traces.length, 2, 'Discovery must not contact either fake vendor');
+  cancellation.signal.throwIfAborted();
+  assert.ok(checks.length > 0, 'Zero assertions executed');
+  assert.equal(checks.length, expected, 'Selected journey did not execute every expected case');
+  console.log(JSON.stringify({ task, paths, expected, actual: checks.length, failed: 0,
+    pending: 0, skipped: 0,
+    ...(audit ? { audit } : {}),
+    platformEvidence: { linux: 'native', windows: identityTask ? 'PENDING - native Windows verification deferred' : 'not selected' }, package: { version: pack.version, sha256, integrity: pack.integrity }, checks }));
+} catch (error) {
+  console.log(JSON.stringify({ task, paths, expected, actual: checks.length, failed: 1,
+    pending: Math.max(0, expected - checks.length - 1), skipped: 0, error: (error as Error).message,
+    diagnostics: { load1: loadavg()[0], requests: vendors?.traces.map(({ elapsedMs, method, path, identity }) => ({ elapsedMs, method, path, identity })) ?? [] } }));
+  process.exitCode = 1;
+} finally {
+  if (children.size) {
+    cancellation.abort();
+    for (const child of children.keys()) signalGroup(child, 'SIGKILL');
+    await Promise.allSettled(children.values());
+  }
+  await vendors?.close();
+  await rm(temporary, { recursive: true, force: true });
 }
