@@ -3,7 +3,7 @@ import type { ChildProcess } from 'node:child_process';
 import type { RunOptions, RunResult, DiscoveryOutput } from './journey-types.ts';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmod, lstat, mkdtemp, mkdir, readdir, readFile, readlink, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdtemp, mkdir, readdir, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { homedir, loadavg, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -86,18 +86,15 @@ const packCache = join(root, 'node_modules', '.cache', 'technitium-axi-pack');
 const sha256Of = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 async function captureSource() {
   const digest = createHash('sha256').update(`${process.version}\0`);
-  const files: ({ path: string; mode: number; bytes: Buffer } | { path: string; target: Buffer })[] = [];
+  const files: { path: string; mode: number; bytes: Buffer }[] = [];
   const walk = async (directory: string): Promise<void> => {
     for (const name of (await readdir(join(root, directory))).sort()) {
       const path = join(directory, name);
       if (['.git', 'node_modules', 'dist'].includes(path) || name.endsWith('.tgz')) continue;
       const status = await lstat(join(root, path));
+      assert.ok(!status.isSymbolicLink(), `Symbolic links are unsupported in journey source: ${path}`);
       if (status.isDirectory()) await walk(path);
-      else if (status.isSymbolicLink()) {
-        const target = await readlink(join(root, path), { encoding: 'buffer' });
-        digest.update(`link\0${path}\0${status.mode}\0${target.length}\0`).update(target);
-        files.push({ path, target });
-      } else {
+      else {
         const bytes = await readFile(join(root, path));
         digest.update(`file\0${path}\0${status.mode}\0${bytes.length}\0`).update(bytes);
         files.push({ path, mode: status.mode & 0o7777, bytes });
@@ -123,17 +120,13 @@ async function packOnce(temporary: string, env: NodeJS.ProcessEnv): Promise<Pack
   const entry = join(packCache, digest);
   const cached = await readPacked(entry);
   if (cached) return cached;
-  await rm(entry, { recursive: true, force: true });
   const snapshot = join(temporary, 'source');
   await mkdir(snapshot);
-  for (const file of sourceFiles) {
-    const destination = join(snapshot, file.path);
+  for (const { path, mode, bytes } of sourceFiles) {
+    const destination = join(snapshot, path);
     await mkdir(dirname(destination), { recursive: true });
-    if ('target' in file) await symlink(file.target, destination);
-    else {
-      await writeFile(destination, file.bytes);
-      await chmod(destination, file.mode);
-    }
+    await writeFile(destination, bytes);
+    await chmod(destination, mode);
   }
   await mkdir(packCache, { recursive: true });
   const staging = await mkdtemp(join(packCache, '.staging-'));
@@ -141,6 +134,11 @@ async function packOnce(temporary: string, env: NodeJS.ProcessEnv): Promise<Pack
     await symlink(join(root, 'node_modules'), join(snapshot, 'node_modules'), 'dir');
     const packed = await run('npm', ['pack', '--offline', '--json', '--pack-destination', staging], { cwd: snapshot, env });
     assert.equal(packed.code, 0, packed.stderr);
+    for (const path of ['command-inventory.json', 'tests/fixtures/read-matrix.json']) {
+      const captured = sourceFiles.find(file => file.path === path);
+      const regenerated = await readFile(join(snapshot, path));
+      assert.ok(captured?.bytes.equals(regenerated), `Generated file is stale: ${path}; run npm run build`);
+    }
     const { filename, version, integrity, files } = JSON.parse(packed.stdout.slice(packed.stdout.indexOf('[\n')))[0] as
       Pick<PackMetadata, 'filename' | 'version' | 'integrity'> & { files: { path: string }[] };
     const pins = Object.fromEntries(await Promise.all(files.map(async ({ path }) =>
@@ -148,8 +146,11 @@ async function packOnce(temporary: string, env: NodeJS.ProcessEnv): Promise<Pack
     const bytes = await readFile(join(staging, filename));
     const metadata = { filename, version, integrity, pins, sha256: sha256Of(bytes) };
     await writeFile(join(staging, 'pack.json'), JSON.stringify(metadata));
-    await rename(staging, entry).catch((error: NodeJS.ErrnoException) => {
+    await rename(staging, entry).catch(async (error: NodeJS.ErrnoException) => {
       if (!['EEXIST', 'ENOTEMPTY'].includes(error.code!)) throw error;
+      if (await readPacked(entry)) return;
+      await rm(entry, { recursive: true, force: true });
+      await rename(staging, entry);
     });
     for (const name of await readdir(packCache)) {
       if (name !== digest && !name.startsWith('.')) await rm(join(packCache, name), { recursive: true, force: true });
