@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, realpath, rm } from 'node:fs/promises';
 import { homedir, loadavg, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { Ajv } from 'ajv';
 import { decode } from '@toon-format/toon';
@@ -34,29 +35,47 @@ assert.equal(operation, /^B[12]\.OP-/.test(task!) ? task!.slice(3) : undefined, 
 assert.ok(paths?.length && new Set(paths).size === paths.length && paths.every(path => ['native', 'artium'].includes(path)), 'Select --paths native,artium');
 assert.ok(offline, '--offline is required');
 
-const children = new Set<ChildProcess>();
+const children = new Map<ChildProcess, Promise<RunResult>>();
 const cancellation = new AbortController();
-for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => cancellation.abort());
+function signalGroup(child: ChildProcess, signal: NodeJS.Signals | 0): boolean {
+  if (!child.pid) return false;
+  try {
+    return process.kill(-child.pid, signal);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false;
+    throw error;
+  }
+}
+for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => {
+  cancellation.abort();
+  for (const child of children.keys()) signalGroup(child, signal);
+});
 async function run(executable: string, argv: string[], options: RunOptions = {}): Promise<RunResult> {
+  cancellation.signal.throwIfAborted();
   const { stdin, ...spawnOptions } = options;
   const child = spawn(executable, argv, { cwd: root, stdio: [stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
-    signal: cancellation.signal, ...spawnOptions });
+    ...spawnOptions, detached: true });
   if (child.stdin) { child.stdin.on('error', () => {}); child.stdin.end(stdin); }
-  children.add(child);
   let stdout = '';
   let stderr = '';
   let failure: Error | undefined;
   child.stdout!.on('data', bytes => { stdout += bytes; });
   child.stderr!.on('data', bytes => { stderr += bytes; });
-  return await new Promise((resolve, reject) => {
+  const finished = new Promise<RunResult>((resolve, reject) => {
     child.once('error', error => { failure = error; });
     child.once('close', (code, signal) => {
-      children.delete(child);
       if (failure) reject(failure);
       else if (signal) reject(new Error(`Journey child terminated: ${signal}`));
       else resolve({ code, stdout, stderr });
     });
+  }).finally(async () => {
+    while (cancellation.signal.aborted && signalGroup(child, 0)) await delay(20);
+    children.delete(child);
   });
+  children.set(child, finished);
+  const result = await finished;
+  cancellation.signal.throwIfAborted();
+  return result;
 }
 
 const interfaces = (await readFile('/proc/net/dev', 'utf8')).split('\n').slice(2).filter(line => line.includes(':')).map(line => line.split(':')[0]!.trim());
@@ -191,6 +210,7 @@ try {
       origins: vendors?.origins, vendors, task: task!, identityTask, readTask, signal: cancellation.signal }));
   }
   if (vendors && !identityTask && !readTask && !writeTask) assert.equal(vendors.traces.length, 2, 'Discovery must not contact either fake vendor');
+  cancellation.signal.throwIfAborted();
   assert.ok(checks.length > 0, 'Zero assertions executed');
   assert.equal(checks.length, expected, 'Selected journey did not execute every expected case');
   console.log(JSON.stringify({ task, paths, expected, actual: checks.length, failed: 0,
@@ -203,7 +223,11 @@ try {
     diagnostics: { load1: loadavg()[0], requests: vendors?.traces.map(({ elapsedMs, method, path, identity }) => ({ elapsedMs, method, path, identity })) ?? [] } }));
   process.exitCode = 1;
 } finally {
-  for (const child of children) child.kill('SIGKILL');
+  if (children.size) {
+    cancellation.abort();
+    for (const child of children.keys()) signalGroup(child, 'SIGKILL');
+    await Promise.allSettled(children.values());
+  }
   await vendors?.close();
   await rm(temporary, { recursive: true, force: true });
 }

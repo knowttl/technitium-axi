@@ -57,7 +57,7 @@ const loopbackOnly = (): boolean => readFileSync('/proc/net/dev', 'utf8').trim()
 const dockerCreate = (image: string, npmCache: string) => {
   const mounts = new Set([root, process.cwd(), npmCache].filter(path => isAbsolute(path) && existsSync(path)));
   const environment = {
-    HOME: '/tmp', npm_config_cache: npmCache, PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+    HOME: '/tmp', npm_config_cache: npmCache,
     ...Object.fromEntries(['HTTP_PROXY', 'HTTPS_PROXY', 'FTP_PROXY', 'ALL_PROXY', 'NO_PROXY']
       .flatMap(name => [[name, ''], [name.toLowerCase(), '']])),
   };
