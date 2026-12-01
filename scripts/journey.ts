@@ -3,7 +3,7 @@ import type { ChildProcess } from 'node:child_process';
 import type { RunOptions, RunResult, DiscoveryOutput } from './journey-types.ts';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { homedir, loadavg, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -76,14 +76,17 @@ async function run(executable: string, argv: string[], options: RunOptions = {})
   return result;
 }
 
-interface PackedPackage {
-  pack: { filename: string; version: string; integrity: string; files: { path: string }[] };
-  pins: Record<string, string>; sha256: string; bytes: Buffer;
+interface PackMetadata {
+  filename: string; version: string; integrity: string; pins: Record<string, string>; sha256: string;
+}
+interface PackedPackage extends PackMetadata {
+  bytes: Buffer;
 }
 const packCache = join(root, 'node_modules', '.cache', 'technitium-axi-pack');
 const sha256Of = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
-async function treeDigest(): Promise<string> {
+async function captureSource() {
   const digest = createHash('sha256').update(`${process.version}\0`);
+  const files: { path: string; mode: number; bytes: Buffer }[] = [];
   const walk = async (directory: string): Promise<void> => {
     for (const name of (await readdir(join(root, directory))).sort()) {
       const path = join(directory, name);
@@ -93,48 +96,57 @@ async function treeDigest(): Promise<string> {
       else {
         const bytes = await readFile(join(root, path));
         digest.update(`${path}\0${status.mode}\0${bytes.length}\0`).update(bytes);
+        files.push({ path, mode: status.mode & 0o7777, bytes });
       }
     }
   };
   await walk('');
-  return digest.digest('hex');
+  return { digest: digest.digest('hex'), files };
 }
 async function readPacked(entry: string): Promise<PackedPackage | undefined> {
-  let metadata;
   try {
-    metadata = JSON.parse(await readFile(join(entry, 'pack.json'), 'utf8')) as Omit<PackedPackage, 'bytes'>;
+    const metadata = JSON.parse(await readFile(join(entry, 'pack.json'), 'utf8')) as PackMetadata;
+    const bytes = await readFile(join(entry, metadata.filename));
+    assert.equal(sha256Of(bytes), metadata.sha256, `Cached package changed; remove ${packCache}`);
+    return { ...metadata, bytes };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw error;
   }
-  const bytes = await readFile(join(entry, metadata.pack.filename));
-  assert.equal(sha256Of(bytes), metadata.sha256, `Cached package changed; remove ${packCache}`);
-  return { ...metadata, bytes };
 }
-async function packOnce(env: NodeJS.ProcessEnv): Promise<PackedPackage> {
-  const digest = await treeDigest();
+async function packOnce(temporary: string, env: NodeJS.ProcessEnv): Promise<PackedPackage> {
+  const { digest, files: sourceFiles } = await captureSource();
   const entry = join(packCache, digest);
   const cached = await readPacked(entry);
   if (cached) return cached;
+  const snapshot = join(temporary, 'source');
+  await mkdir(snapshot);
+  for (const { path, mode, bytes } of sourceFiles) {
+    const destination = join(snapshot, path);
+    await mkdir(dirname(destination), { recursive: true });
+    await writeFile(destination, bytes);
+    await chmod(destination, mode);
+  }
   await mkdir(packCache, { recursive: true });
   const staging = await mkdtemp(join(packCache, '.staging-'));
   try {
-    const packed = await run('npm', ['pack', '--offline', '--json', '--pack-destination', staging], { env });
+    await symlink(join(root, 'node_modules'), join(snapshot, 'node_modules'), 'dir');
+    const packed = await run('npm', ['pack', '--offline', '--json', '--pack-destination', staging], { cwd: snapshot, env });
     assert.equal(packed.code, 0, packed.stderr);
-    const pack = JSON.parse(packed.stdout.slice(packed.stdout.indexOf('[\n')))[0] as PackedPackage['pack'];
-    const pins = Object.fromEntries(await Promise.all(pack.files.map(async ({ path }) =>
-      [path, sha256Of(await readFile(join(root, path)))])));
-    const bytes = await readFile(join(staging, pack.filename));
-    const sha256 = sha256Of(bytes);
-    await writeFile(join(staging, 'pack.json'), JSON.stringify({ pack, pins, sha256 }));
-    assert.ok(await treeDigest() === digest, 'Source tree changed while packing');
+    const { filename, version, integrity, files } = JSON.parse(packed.stdout.slice(packed.stdout.indexOf('[\n')))[0] as
+      Pick<PackMetadata, 'filename' | 'version' | 'integrity'> & { files: { path: string }[] };
+    const pins = Object.fromEntries(await Promise.all(files.map(async ({ path }) =>
+      [path, sha256Of(await readFile(join(snapshot, path)))])));
+    const bytes = await readFile(join(staging, filename));
+    const metadata = { filename, version, integrity, pins, sha256: sha256Of(bytes) };
+    await writeFile(join(staging, 'pack.json'), JSON.stringify(metadata));
     await rename(staging, entry).catch((error: NodeJS.ErrnoException) => {
       if (!['EEXIST', 'ENOTEMPTY'].includes(error.code!)) throw error;
     });
     for (const name of await readdir(packCache)) {
       if (name !== digest && !name.startsWith('.')) await rm(join(packCache, name), { recursive: true, force: true });
     }
-    return { pack, pins, sha256, bytes };
+    return { ...metadata, bytes };
   } finally {
     await rm(staging, { recursive: true, force: true });
   }
@@ -169,8 +181,8 @@ try {
     const generated = await run('npm', ['run', 'check:generated'], { env: installEnvironment });
     assert.equal(generated.code, 0, generated.stdout + generated.stderr);
   }
-  const { pack, pins: packagePins, sha256, bytes } = await packOnce(installEnvironment);
-  const tarball = join(temporary, pack.filename);
+  const { filename, version, integrity, pins: packagePins, sha256, bytes } = await packOnce(temporary, installEnvironment);
+  const tarball = join(temporary, filename);
   await writeFile(tarball, bytes);
   const prefix = join(temporary, 'installed');
   const installed = await run('npm', ['install', '--prefix', prefix, '--offline', '--ignore-scripts', '--no-package-lock', tarball],
@@ -274,7 +286,7 @@ try {
   console.log(JSON.stringify({ task, paths, expected, actual: checks.length, failed: 0,
     pending: 0, skipped: 0,
     ...(audit ? { audit } : {}),
-    platformEvidence: { linux: 'native', windows: identityTask ? 'PENDING - native Windows verification deferred' : 'not selected' }, package: { version: pack.version, sha256, integrity: pack.integrity }, checks }));
+    platformEvidence: { linux: 'native', windows: identityTask ? 'PENDING - native Windows verification deferred' : 'not selected' }, package: { version, sha256, integrity }, checks }));
 } catch (error) {
   console.log(JSON.stringify({ task, paths, expected, actual: checks.length, failed: 1,
     pending: Math.max(0, expected - checks.length - 1), skipped: 0, error: (error as Error).message,

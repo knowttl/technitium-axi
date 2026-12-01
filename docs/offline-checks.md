@@ -18,10 +18,13 @@ Follow the [README setup](../README.md#development) before running the offline c
 
 The runner removes inherited credentials and installs the packed executable in an empty temporary prefix.
 The cache at `node_modules/.cache/technitium-axi-pack` is keyed by the Node version and a tree digest that excludes `.git`, `node_modules`, generated `dist` output and `*.tgz` files.
-If the digest changes during packing, the journey fails before publishing or installing the new archive.
+On a cache miss, the journey builds and packs the same captured files in a private directory and records package pins from that build.
+Journey builds regenerate `dist`, the command inventory and the read matrix only in that directory.
+If cache metadata or its tarball disappears during lookup, the journey treats the entry as a miss.
 A cached tarball whose SHA-256 no longer matches its recorded digest fails the journey.
 Each journey installs its own copy of the selected archive, so pruning stale entries cannot remove the tarball during installation.
-The package contract still packs on every run, so the publication `prepack` build and generated-contract check run each time.
+The package contract still runs the publication `prepack` build and generated-contract check in the live tree on every run.
+`npm run build` also regenerates build outputs in the live tree.
 Packaged CLI processes share a Node compile cache inside the journey's temporary root, which is removed with it.
 The interrupted configuration write checks disable that cache so the injected file boundaries match only product writes.
 Discovery commands make zero vendor requests.
