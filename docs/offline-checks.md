@@ -1,12 +1,21 @@
 # Offline package journeys
 
 The B1 through B6 package, credential, read, write and catalogue checks run the installed npm tarball, never a TypeScript loader.
-They run in a loopback-only network namespace from [scripts/netns.ts](../scripts/netns.ts) and refuse to start outside one.
-The helper uses `unshare` with user, PID, mount and network namespaces and iproute2 when the host allows it, otherwise `docker run --network none`; see the [README](../README.md#development).
+
+The journey runner and package contract refuse to start outside a loopback-only network namespace.
+[scripts/netns.ts](../scripts/netns.ts) runs directly in an existing loopback-only namespace, otherwise through `unshare` with user, PID, mount and network namespaces and `ip` from iproute2 when the host allows it.
+If the `unshare` probe fails, as on Ubuntu 24.04 hosts that restrict unprivileged user namespaces, the helper creates a container with `docker create --network none --init --rm` and runs it with `docker start --attach`.
+The Docker tier uses an x64 host and rootful daemon access, runs as the invoking UID and GID, and mounts the checkout, working directory and cache reported by `npm config get cache`.
+On a cache miss, building the image from [scripts/netns.Dockerfile](../scripts/netns.Dockerfile) can require network access before the tests start.
 The checks also need OpenSSL and a C compiler for process-interruption checks, which the Docker image provides.
+If no tier is available, the helper prints `netns: skipped` with the reason and exits 0.
+The no-mistakes test step wraps the entire test command with `TECHNITIUM_AXI_TEST_REQUIRE_NETNS=1`, which reports an unavailable tier and exits 2.
+`npm test` shares one namespace across its checks.
+A standalone `npm run check:journey` uses its own namespace when launched outside an existing loopback-only namespace.
 The namespace enables only loopback and contains the CLI, server, adapter and subprocesses.
-B1.02 proves it by requiring an outbound connection from a subprocess to fail with `ENETUNREACH`.
-Follow the [README setup](../README.md#development) to fetch the pinned npm dependencies and warm their metadata once, then keep all journeys offline.
+B1.02 verifies kernel egress denial by requiring a subprocess connection to `192.0.2.1:443` to fail with `ENETUNREACH`.
+Follow the [README setup](../README.md#development) before running the offline checks.
+
 The runner removes inherited credentials and packs and installs the executable in an empty temporary prefix.
 Discovery commands make zero vendor requests.
 B1.02 and the credential journeys start two disposable HTTPS boundaries with synthetic identities.
@@ -28,6 +37,9 @@ npm run typecheck
 npm run check:generated
 ```
 
+When run outside isolation, `tests/journey.test.ts` runs the argument and certificate checks on the host and reruns the file through the helper to verify that the cleanup and cancellation cases pass in isolation.
+The host certificate check requires OpenSSL, and the rerun reports a named skip if no tier is available.
+
 The hosted checks require a maintainer-supplied, reviewed but unmerged Artium admission fixture matching [the reviewed host contract](../tests/fixtures/host-contract.json).
 Slices merge on this repository's gate, including the [package-contract check](../README.md#development) and native journeys, plus the separate deny check.
 Hosted proof runs once per release or in one nightly batch using the reviewed frozen fixture with `--paths native,artium` (or `--paths artium` for hosted checks alone).
@@ -41,7 +53,7 @@ The original fixture worktree is read-only.
 Use a disposable exported copy for these checks.
 Its frozen pnpm lockfile contains relative artifact locations, so preserve their resolution when arranging the export and tarballs.
 Any path selection that includes `artium` requires `unshare` or an existing loopback-only namespace.
-The Docker tier supports native paths only and omits the Artium fixture paths and environment variables.
+The Docker tier supports native paths only and omits the Artium fixture environment variables.
 
 ```sh
 export ARTIUM_FIXTURE_ROOT=/absolute/path/to/prepared/artium-fixture

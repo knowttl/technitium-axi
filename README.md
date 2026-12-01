@@ -375,13 +375,8 @@ npm run check:generated
 npm run check:journey -- --task B1.01 --paths native --offline
 ```
 
-Native checks run on Linux in a loopback-only network namespace created by [scripts/netns.ts](scripts/netns.ts).
-The helper runs directly in an existing loopback-only namespace, otherwise through `unshare` with `ip` when unprivileged user namespaces are allowed.
-If `unshare` is blocked, as on Ubuntu 24.04 hosts that restrict unprivileged user namespaces, it uses `docker run --network none` with the image built from [scripts/netns.Dockerfile](scripts/netns.Dockerfile).
-The Docker tier needs an x64 host and access to a rootful daemon, mounts the checkout and the npm cache reported by `npm config get cache`, and covers the native paths only.
-Without either, the helper prints `netns: skipped` with the reason and exits 0.
-The no-mistakes test step sets `TECHNITIUM_AXI_TEST_REQUIRE_NETNS=1`, which turns that skip into a failure.
-See [Offline package journeys](docs/offline-checks.md) for isolation, synthetic harness boundaries, cleanup and the full native and Artium checks.
+Native checks run on Linux in a loopback-only network namespace.
+See [Offline package journeys](docs/offline-checks.md) for Docker and `unshare` setup, skip behavior and the full native and Artium checks.
 See [CONTRIBUTING.md](CONTRIBUTING.md) for test-quality rules.
 Release automation runs `npm run test:release` and installs the packed package for CLI smoke checks.
 `npm test` also checks the packed file list, offline installation, CLI help/version, and published module imports in a network namespace.
