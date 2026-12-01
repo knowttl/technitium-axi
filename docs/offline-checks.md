@@ -23,8 +23,7 @@ These cluster journeys use synthetic HTTPS boundaries and accept only the native
 
 ```sh
 npm test
-node --test tests/journey.test.ts
-node --test tests/vendor.test.ts tests/private-file.test.ts
+node --test tests/journey.test.ts tests/vendor.test.ts tests/private-file.test.ts
 npm run typecheck
 npm run check:generated
 ```
