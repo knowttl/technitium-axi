@@ -16,7 +16,24 @@ The namespace enables only loopback and contains the CLI, server, adapter and su
 B1.02 verifies kernel egress denial by requiring a subprocess connection to `192.0.2.1:443` to fail with `ENETUNREACH`.
 Follow the [README setup](../README.md#development) before running the offline checks.
 
-The runner removes inherited credentials and packs and installs the executable in an empty temporary prefix.
+The runner removes inherited credentials and installs the packed executable in an empty temporary prefix.
+The cache at `node_modules/.cache/technitium-axi-pack` uses a digest of the Node version and each captured file's path, mode, byte length and contents.
+The capture excludes the root `.git`, `node_modules` and `dist` entries and any name ending in `.tgz`.
+The journey rejects symbolic links in the source tree outside the cache key exclusions.
+On a cache miss, the journey builds and packs the same captured files in a private directory and records package pins from that build.
+Journey builds regenerate `dist`, the command inventory and the read matrix only in that directory.
+If the regenerated command inventory or read matrix differs from the captured copy, the journey fails before caching or installing the archive and asks the developer to run `npm run build`.
+Missing cache metadata or a missing tarball triggers a rebuild.
+The runner publishes from a staging directory and checks the existing entry on a rename collision.
+If the first collision check finds an incomplete entry, the runner removes it and retries publication once.
+A cached tarball whose SHA-256 no longer matches its recorded digest fails the journey.
+After a build, the runner prunes other cached digests.
+Each journey installs a private copy of the archive it read or built, so pruning cannot remove the tarball during installation.
+The package contract still runs the publication `prepack` build and generated-contract check in the live tree on every run.
+`npm run build` also regenerates build outputs in the live tree.
+The journey sets `NODE_COMPILE_CACHE` for subprocesses in its test environment, including packaged CLI invocations.
+The cache is removed with the journey's temporary root.
+The interrupted configuration write checks disable that cache so the injected file boundaries match only product writes.
 Discovery commands make zero vendor requests.
 B1.02 and the credential journeys start two disposable HTTPS boundaries with synthetic identities.
 Status and session fixtures follow the vendor top-level JSON response shapes.
@@ -63,7 +80,8 @@ npm run check:journey -- --task B1.02 --paths native,artium --offline
 ```
 
 Pass the prepared checkout path through `ARTIUM_FIXTURE_ROOT` and the manifest path through `ARTIUM_FIXTURE_MANIFEST`; the revision is supplied through the manifest, not a separate flag.
-The harness verifies the manifest SHA-256, its `fixtureCommit` against the reviewed revision, the pinned source-file SHA-256 digests, and the `technitium-axi` tarball SHA-256 against both the manifest and the freshly packed package before starting the server.
+Before starting the server, the harness verifies the manifest SHA-256, its `fixtureCommit` against the reviewed revision, and the pinned source-file SHA-256 digests.
+It also checks that the fixture tarball's SHA-256 and the SHA-256 of the archive selected for installation both match the manifest's `technitium-axi` pin.
 It refuses to continue on a mismatch; other tool tarballs are installed through the fixture's frozen pnpm lockfile with integrity checks.
 Record the fixture revision with the release or nightly batch results, rather than copying the contract pin into this guide.
 The host registry must contain that exact installed package, with pnpm integrity checks intact.
@@ -213,7 +231,7 @@ These dispositions are included in the report rather than silently dropping sour
 
 The audit verifies installed bytes against hashes captured from the package inputs before installation.
 It proves refusal after tampering with the shipped inventory, credential schema, executable and package manifest, then restores and rechecks those bytes before executing the package.
-Generated contract freshness is checked before packing can regenerate files.
+The audit runs `npm run check:generated` against the checkout before looking up or building the archive.
 Each outcome journey gets its own private home, credential state and loopback HTTPS vendors inside the network namespace.
 The native report does not establish hosted admission, current stable source review, live commissioning or Windows conformance.
 Hosted outcomes remain assigned to the separate release-candidate check.

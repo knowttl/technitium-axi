@@ -133,7 +133,7 @@ export async function credentialJourney({ task, temporary, env, run, executable,
       assert.equal(built.code, 0, built.stderr);
       for (const boundary of ['create', 'fsync', 'replace']) {
         const result = await run(executable, ['config', 'import', '--input-file', input, '--config', target],
-          { env: { ...base, LD_PRELOAD: library, INTERRUPT_AT: boundary } });
+          { env: { ...base, LD_PRELOAD: library, INTERRUPT_AT: boundary, NODE_DISABLE_COMPILE_CACHE: '1' } });
         assert.equal(result.code, 86, `Interruption did not reach ${boundary}: ${result.stdout}${result.stderr}`);
         assert.deepEqual(await readFile(target), before);
       }
