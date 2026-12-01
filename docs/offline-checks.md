@@ -17,8 +17,10 @@ B1.02 verifies kernel egress denial by requiring a subprocess connection to `192
 Follow the [README setup](../README.md#development) before running the offline checks.
 
 The runner removes inherited credentials and installs the packed executable in an empty temporary prefix.
-It packs once per source tree digest and reuses that tarball from `node_modules/.cache/technitium-axi-pack` until any file outside `.git`, `node_modules` and `*.tgz` changes or the Node version differs.
+The cache at `node_modules/.cache/technitium-axi-pack` is keyed by the Node version and a tree digest that excludes `.git`, `node_modules`, generated `dist` output and `*.tgz` files.
+If the digest changes during packing, the journey fails before publishing or installing the new archive.
 A cached tarball whose SHA-256 no longer matches its recorded digest fails the journey.
+Each journey installs its own copy of the selected archive, so pruning stale entries cannot remove the tarball during installation.
 The package contract still packs on every run, so the publication `prepack` build and generated-contract check run each time.
 Packaged CLI processes share a Node compile cache inside the journey's temporary root, which is removed with it.
 The interrupted configuration write checks disable that cache so the injected file boundaries match only product writes.
@@ -68,7 +70,8 @@ npm run check:journey -- --task B1.02 --paths native,artium --offline
 ```
 
 Pass the prepared checkout path through `ARTIUM_FIXTURE_ROOT` and the manifest path through `ARTIUM_FIXTURE_MANIFEST`; the revision is supplied through the manifest, not a separate flag.
-The harness verifies the manifest SHA-256, its `fixtureCommit` against the reviewed revision, the pinned source-file SHA-256 digests, and the `technitium-axi` tarball SHA-256 against both the manifest and the freshly packed package before starting the server.
+Before starting the server, the harness verifies the manifest SHA-256, its `fixtureCommit` against the reviewed revision, and the pinned source-file SHA-256 digests.
+It also checks that the fixture tarball's SHA-256 and the SHA-256 of the archive selected for installation both match the manifest's `technitium-axi` pin.
 It refuses to continue on a mismatch; other tool tarballs are installed through the fixture's frozen pnpm lockfile with integrity checks.
 Record the fixture revision with the release or nightly batch results, rather than copying the contract pin into this guide.
 The host registry must contain that exact installed package, with pnpm integrity checks intact.
