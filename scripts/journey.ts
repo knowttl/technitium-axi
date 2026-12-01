@@ -115,6 +115,16 @@ async function readPacked(entry: string): Promise<PackedPackage | undefined> {
     throw error;
   }
 }
+async function renamePacked(staging: string, entry: string): Promise<boolean> {
+  try {
+    await rename(staging, entry);
+    return true;
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === 'EEXIST' || code === 'ENOTEMPTY') return false;
+    throw error;
+  }
+}
 async function packOnce(temporary: string, env: NodeJS.ProcessEnv): Promise<PackedPackage> {
   const { digest, files: sourceFiles } = await captureSource();
   const entry = join(packCache, digest);
@@ -146,12 +156,10 @@ async function packOnce(temporary: string, env: NodeJS.ProcessEnv): Promise<Pack
     const bytes = await readFile(join(staging, filename));
     const metadata = { filename, version, integrity, pins, sha256: sha256Of(bytes) };
     await writeFile(join(staging, 'pack.json'), JSON.stringify(metadata));
-    await rename(staging, entry).catch(async (error: NodeJS.ErrnoException) => {
-      if (!['EEXIST', 'ENOTEMPTY'].includes(error.code!)) throw error;
-      if (await readPacked(entry)) return;
+    if (!await renamePacked(staging, entry) && !await readPacked(entry)) {
       await rm(entry, { recursive: true, force: true });
-      await rename(staging, entry);
-    });
+      if (!await renamePacked(staging, entry)) await readPacked(entry);
+    }
     for (const name of await readdir(packCache)) {
       if (name !== digest && !name.startsWith('.')) await rm(join(packCache, name), { recursive: true, force: true });
     }

@@ -22,7 +22,8 @@ The journey rejects symbolic links in the source tree outside the cache key excl
 On a cache miss, the journey builds and packs the same captured files in a private directory and records package pins from that build.
 Journey builds regenerate `dist`, the command inventory and the read matrix only in that directory.
 If the regenerated command inventory or read matrix differs from the checkout copy, the journey fails before caching or installing the archive and asks the developer to run `npm run build`.
-Missing cache metadata or a missing tarball triggers a rebuild, and publication replaces an incomplete entry while preserving a complete entry from another journey.
+Missing cache metadata or a missing tarball triggers a rebuild, and publication retries once to replace an incomplete entry.
+If another journey publishes a complete entry before either rename, its entry is preserved and the current journey installs its own archive.
 A cached tarball whose SHA-256 no longer matches its recorded digest fails the journey.
 Each journey installs its own copy of the selected archive, so pruning stale entries cannot remove the tarball during installation.
 The package contract still runs the publication `prepack` build and generated-contract check in the live tree on every run.
