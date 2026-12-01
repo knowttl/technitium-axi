@@ -4,7 +4,6 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { constants } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 
 const root = resolve(import.meta.dirname, '..');
 const command = process.argv.slice(2);
@@ -26,17 +25,19 @@ const failureReason = (binary: string, result: { status: number | null; error?: 
 };
 const failure = (binary: string, args: string[], input?: Buffer): string | undefined =>
   failureReason(binary, spawnSync(binary, args, { input, encoding: 'utf8', stdio: ['pipe', 'pipe', input ? 'inherit' : 'pipe'] }));
-const signalGroup = (pid: number, signal: CancellationSignal | 0): boolean => {
+const signalGroup = (pid: number, signal: CancellationSignal): void => {
   try {
-    return process.kill(-pid, signal);
+    process.kill(-pid, signal);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false;
-    throw error;
+    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
   }
+};
+const removeContainer = (id: string): void => {
+  spawnSync('docker', ['rm', '--force', id], { stdio: 'ignore' });
 };
 const stopContainer = (id: string, signal: CancellationSignal): void => {
   spawnSync('docker', ['stop', '--signal', signal, id], { stdio: 'ignore' });
-  spawnSync('docker', ['rm', '--force', id], { stdio: 'ignore' });
+  removeContainer(id);
 };
 const run = async (tier: string, binary: string, args: string[], container?: string): Promise<void> => {
   const child = spawn(binary, args, { stdio: 'inherit', detached: true });
@@ -48,7 +49,6 @@ const run = async (tier: string, binary: string, args: string[], container?: str
   const [code, signal] = await new Promise<[number | null, NodeJS.Signals | null]>(resolve => {
     child.once('close', (code, signal) => resolve([code, signal]));
   });
-  while (cancelled && !container && pid && signalGroup(pid, 0)) await delay(20);
   process.exitCode = signal ? 128 + constants.signals[signal] : code ?? 1;
 };
 const loopbackOnly = (): boolean => readFileSync('/proc/net/dev', 'utf8').trim().split('\n').slice(2)
@@ -99,9 +99,13 @@ const isolate = async (): Promise<string | void> => {
   const create = failureReason('docker create', container);
   if (create) return `unshare unavailable (${unshare}); docker unavailable (${create})`;
   const id = container.stdout.trim();
-  if (cancelled) return stopContainer(id, cancelled);
+  if (cancelled) return removeContainer(id);
   console.error(`netns: running under docker --network none (${image})`);
-  return run('docker', 'docker', ['start', '--attach', id], id);
+  try {
+    await run('docker', 'docker', ['start', '--attach', id], id);
+  } finally {
+    if (!cancelled) removeContainer(id);
+  }
 };
 
 for (const signal of signals) process.on(signal, cancel);

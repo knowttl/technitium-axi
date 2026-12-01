@@ -6,7 +6,6 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, realpath, rm } from 'node:fs/promises';
 import { homedir, loadavg, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { Ajv } from 'ajv';
 import { decode } from '@toon-format/toon';
@@ -37,16 +36,16 @@ assert.ok(offline, '--offline is required');
 
 const children = new Map<ChildProcess, Promise<RunResult>>();
 const cancellation = new AbortController();
-function signalGroup(child: ChildProcess, signal: NodeJS.Signals | 0): boolean {
-  if (!child.pid) return false;
+function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
+  if (!child.pid) return;
   try {
-    return process.kill(-child.pid, signal);
+    process.kill(-child.pid, signal);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false;
-    throw error;
+    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
   }
 }
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => {
+  if (cancellation.signal.aborted) return;
   cancellation.abort();
   for (const child of children.keys()) signalGroup(child, signal);
 });
@@ -68,8 +67,7 @@ async function run(executable: string, argv: string[], options: RunOptions = {})
       else if (signal) reject(new Error(`Journey child terminated: ${signal}`));
       else resolve({ code, stdout, stderr });
     });
-  }).finally(async () => {
-    while (cancellation.signal.aborted && signalGroup(child, 0)) await delay(20);
+  }).finally(() => {
     children.delete(child);
   });
   children.set(child, finished);
