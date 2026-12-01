@@ -6,7 +6,7 @@ The helper uses `unshare` with user, PID, mount and network namespaces and iprou
 The checks also need OpenSSL and a C compiler for process-interruption checks, which the Docker image provides.
 The namespace enables only loopback and contains the CLI, server, adapter and subprocesses.
 B1.02 proves it by requiring an outbound connection from a subprocess to fail with `ENETUNREACH`.
-Follow the [README setup](../README.md) to fetch the pinned npm dependencies once, then keep all journeys offline.
+Follow the [README setup](../README.md#development) to fetch the pinned npm dependencies and warm their metadata once, then keep all journeys offline.
 The runner removes inherited credentials and packs and installs the executable in an empty temporary prefix.
 Discovery commands make zero vendor requests.
 B1.02 and the credential journeys start two disposable HTTPS boundaries with synthetic identities.
@@ -40,6 +40,8 @@ Prepare its dependencies and build before entering the offline namespace.
 The original fixture worktree is read-only.
 Use a disposable exported copy for these checks.
 Its frozen pnpm lockfile contains relative artifact locations, so preserve their resolution when arranging the export and tarballs.
+Any path selection that includes `artium` requires `unshare` or an existing loopback-only namespace.
+The Docker tier supports native paths only and omits the Artium fixture paths and environment variables.
 
 ```sh
 export ARTIUM_FIXTURE_ROOT=/absolute/path/to/prepared/artium-fixture

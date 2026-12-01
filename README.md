@@ -360,9 +360,11 @@ Relative `caFile` paths resolve beside the config file that declares them; envir
 ## Development
 
 Use the Node version pinned in [.node-version](.node-version) and the npm version in the `packageManager` field of [package.json](package.json).
+On a fresh npm cache, run `npm ci` and the dry-run install while online to cache the runtime dependency metadata needed by the offline journeys and package contract.
 
 ```sh
 npm ci
+npm install --prefer-offline --ignore-scripts --no-package-lock --dry-run --prefix "$(mktemp -d)" $(node -p "Object.entries(require('./package.json').dependencies).map(d => d.join('@')).join(' ')")
 npm run build
 npm run typecheck
 npm run check:generated
@@ -372,7 +374,7 @@ npm run check:journey -- --task B1.01 --paths native --offline
 Native checks run on Linux in a loopback-only network namespace created by [scripts/netns.ts](scripts/netns.ts).
 The helper runs directly in an existing loopback-only namespace, otherwise through `unshare` with `ip` when unprivileged user namespaces are allowed.
 If `unshare` is blocked, as on Ubuntu 24.04 hosts that restrict unprivileged user namespaces, it uses `docker run --network none` with the image built from [scripts/netns.Dockerfile](scripts/netns.Dockerfile).
-The Docker tier needs access to a rootful daemon, mounts the checkout and the npm cache reported by `npm config get cache`, and covers the native paths only.
+The Docker tier needs an x64 host and access to a rootful daemon, mounts the checkout and the npm cache reported by `npm config get cache`, and covers the native paths only.
 Without either, the helper prints `netns: skipped` with the reason and exits 0.
 The no-mistakes test step sets `TECHNITIUM_AXI_TEST_REQUIRE_NETNS=1`, which turns that skip into a failure.
 See [Offline package journeys](docs/offline-checks.md) for isolation, synthetic harness boundaries, cleanup and the full native and Artium checks.
