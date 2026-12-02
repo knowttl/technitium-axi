@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
+import { startJourneys } from '../scripts/journey-pool.ts';
 import { appsRestoreTasks } from '../scripts/apps-restore-journey.ts';
 
+const outcomes = startJourneys(appsRestoreTasks, 175000);
 for (const task of appsRestoreTasks) {
-  test(`${task} packaged native behavior and failure handling`, { timeout: 180000 }, () => {
-    const result = spawnSync(process.execPath, [new URL('../scripts/journey.ts', import.meta.url).pathname,
-      '--task', task, '--paths', 'native', '--offline'], { encoding: 'utf8', timeout: 175000 });
+  test(`${task} packaged native behavior and failure handling`, { timeout: 180000 }, async () => {
+    const result = await outcomes.get(task)!;
     assert.equal(result.status, 0, result.stdout + result.stderr);
   });
 }

@@ -3,6 +3,7 @@ import type { JourneyContext, CatalogueOutput } from './journey-types.ts';
 import type { ReadContract } from '../src/read-contracts.ts';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import source from '../tests/fixtures/source-inventory.json' with { type: 'json' };
@@ -10,6 +11,7 @@ import { credentialJourney } from './credential-journey.ts';
 import { readJourney } from './read-journey.ts';
 import { writeJourney, writeTasks } from './write-journey.ts';
 import { fakeVendors } from './vendor-fixture.ts';
+import { limiter } from './limit.ts';
 
 interface ClosureContext extends Omit<JourneyContext, 'vendors' | 'task'> {
   packageRoot: string; packagePins: Record<string, string>;
@@ -116,7 +118,9 @@ export async function closureJourney({ temporary, env, run, executable, packageR
   checks.push('native:all-operations-parameters-capabilities-and-public-help');
   const tasks = [...new Set([...outcomes.map(row => row.task), 'B2.05'])];
   const requests = new Set();
-  for (const [index, task] of tasks.entries()) {
+  const limit = limiter(Math.min(4, availableParallelism()));
+  let passed = 0;
+  const audits = await Promise.allSettled(tasks.map((task, index) => limit(async () => {
     const directory = join(temporary, `audit-${index}`);
     await mkdir(directory, { mode: 0o700 });
     const home = join(directory, 'home');
@@ -136,9 +140,10 @@ export async function closureJourney({ temporary, env, run, executable, packageR
         requests.add(trace.path);
       }
     } finally { await vendors.close(); }
-    checks.push(`native:${task}:outcomes`);
-    process.stderr.write(`B6.01: ${index + 1}/${tasks.length} outcome journeys passed (${task})\n`);
-  }
+    process.stderr.write(`B6.01: ${++passed}/${tasks.length} outcome journeys passed (${task})\n`);
+  })));
+  for (const audit of audits) if (audit.status === 'rejected') throw audit.reason;
+  for (const task of tasks) checks.push(`native:${task}:outcomes`);
   for (const operation of source.operations) assert.ok(requests.has(operation.path), `${operation.id} never reached the vendor boundary`);
   return { checks, expected: 3 + tasks.length, audit: { revision: source.revision, operations: commands.length, capabilities: outcomes.length,
     apiRoutes: source.routes.length, methodPathCombinations: 287, aliases: 2, obsoleteSpellings: obsolete.length,
