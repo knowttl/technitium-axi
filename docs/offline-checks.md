@@ -11,6 +11,9 @@ The checks also need OpenSSL and a C compiler for process-interruption checks, w
 If no tier is available, the helper prints `netns: skipped` with the reason and exits 0.
 The no-mistakes test step wraps the entire test command with `TECHNITIUM_AXI_TEST_REQUIRE_NETNS=1`, which reports an unavailable tier and exits 2.
 `npm test` shares one namespace across its checks.
+[scripts/run-journeys.ts](../scripts/run-journeys.ts) runs the selected journey tasks at most four at a time, each as its own `scripts/journey.ts` process with its own fake servers, configuration and temporary root, and prints every report in task order.
+The zone and apps-restore suites use the same pool through [scripts/journey-pool.ts](../scripts/journey-pool.ts).
+`npm run check:generated` builds `dist` itself before comparing the generated files, so it does not depend on an earlier build.
 A standalone `npm run check:journey` uses its own namespace when launched outside an existing loopback-only namespace.
 The namespace enables only loopback and contains the CLI, server, adapter and subprocesses.
 B1.02 verifies kernel egress denial by requiring a subprocess connection to `192.0.2.1:443` to fail with `ENETUNREACH`.
@@ -43,7 +46,7 @@ The five individual tasks `B5.OP-115`, `B5.OP-116`, `B5.OP-117`, `B5.OP-142` and
 Run the admin matrix alone with `npm run check:journey -- --task B5.admin-accounts --paths native --offline`; its individual plan IDs are defined in [admin-accounts-journey.ts](../scripts/admin-accounts-journey.ts).
 Every B5 identity, user and admin account task also accepts its individual plan ID through `check:journey -- --task <id> --paths native --offline`.
 The B5 protected-result journey repeats the restore secrets and custody-denial checks.
-`npm test` also includes `npm run test:cluster`, which selects `B5.03` for the cluster routing and lifecycle matrix, including the protected configuration transfer read.
+`npm test` also runs the `B5.03` task selected by `npm run test:cluster` for the cluster routing and lifecycle matrix, including the protected configuration transfer read.
 Run an individual lifecycle task with `npm run check:journey -- --task B5.OP-119 --paths native --offline`, replacing `119` with an ID from [cluster-journey.ts](../scripts/cluster-journey.ts).
 These cluster journeys use synthetic HTTPS boundaries and accept only the native path; hosted write proof remains a separate release-candidate check.
 
