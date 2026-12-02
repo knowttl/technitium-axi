@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 export interface JourneyOutcome { task: string; status: number | null; stdout: string; stderr: string }
 
 const journey = fileURLToPath(new URL('./journey.ts', import.meta.url));
-export const journeyConcurrency = Math.min(4, availableParallelism());
+export const journeyConcurrency = Math.min(8, availableParallelism());
 const active = new Set<ChildProcess>();
 let cancelled = false;
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => {

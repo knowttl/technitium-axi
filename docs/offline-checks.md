@@ -11,7 +11,7 @@ The checks also need OpenSSL and a C compiler for process-interruption checks, w
 If no tier is available, the helper prints `netns: skipped` with the reason and exits 0.
 The no-mistakes test step wraps the entire test command with `TECHNITIUM_AXI_TEST_REQUIRE_NETNS=1`, which reports an unavailable tier and exits 2.
 `npm test` shares one namespace across its checks.
-[scripts/run-journeys.ts](../scripts/run-journeys.ts) runs the selected journey tasks at most four at a time, each as its own `scripts/journey.ts` process with its own fake servers, configuration and temporary root, and prints every report in task order.
+[scripts/run-journeys.ts](../scripts/run-journeys.ts) runs the selected journey tasks at most eight at a time, each as its own `scripts/journey.ts` process with its own fake servers, configuration and temporary root, and prints every report in task order.
 The zone and apps-restore suites use the same pool through [scripts/journey-pool.ts](../scripts/journey-pool.ts).
 `npm run check:generated` builds `dist` itself before comparing the generated files, so it does not depend on an earlier build.
 A standalone `npm run check:journey` uses its own namespace when launched outside an existing loopback-only namespace.
