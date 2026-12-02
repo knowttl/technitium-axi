@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { availableParallelism } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { limiter } from './limit.ts';
 
 export interface JourneyOutcome { task: string; status: number | null; stdout: string; stderr: string }
 
@@ -31,24 +32,6 @@ const execute = (task: string, timeout: number | undefined): Promise<JourneyOutc
 });
 
 export function startJourneys(tasks: string[], timeout?: number): Map<string, Promise<JourneyOutcome>> {
-  let free = journeyConcurrency;
-  const waiting: (() => void)[] = [];
-  const release = (): void => {
-    const next = waiting.shift();
-    if (next) next();
-    else free++;
-  };
-  const outcomes = new Map<string, Promise<JourneyOutcome>>();
-  for (const task of tasks) {
-    outcomes.set(task, (async () => {
-      if (free > 0) free--;
-      else await new Promise<void>(resolve => waiting.push(resolve));
-      try {
-        return await execute(task, timeout);
-      } finally {
-        release();
-      }
-    })());
-  }
-  return outcomes;
+  const limit = limiter(journeyConcurrency);
+  return new Map(tasks.map(task => [task, limit(() => execute(task, timeout))]));
 }

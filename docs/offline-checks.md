@@ -13,6 +13,7 @@ The no-mistakes test step wraps the entire test command with `TECHNITIUM_AXI_TES
 `npm test` shares one namespace across its checks.
 [scripts/run-journeys.ts](../scripts/run-journeys.ts) runs the selected journey tasks at most eight at a time, each as its own `scripts/journey.ts` process with its own fake servers, configuration and temporary root, and prints every report in task order.
 The zone and apps-restore suites use the same pool through [scripts/journey-pool.ts](../scripts/journey-pool.ts).
+The B6.01 closure journey replays its outcome journeys at most four at a time inside one process, each with its own fake vendors, home and temporary directory, and records their checks in task order.
 `npm run check:generated` builds `dist` itself before comparing the generated files, so it does not depend on an earlier build.
 A standalone `npm run check:journey` uses its own namespace when launched outside an existing loopback-only namespace.
 The namespace enables only loopback and contains the CLI, server, adapter and subprocesses.
