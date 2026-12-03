@@ -258,7 +258,6 @@ async function installTo(entry: string, filename: string, bytes: Buffer, pins: R
     }
   } catch (error) {
     if (cancellation.signal.aborted) throw error;
-    // Fall back to a fresh offline install whenever the shared cache cannot be read or copied cleanly.
   }
   await rm(prefix, { recursive: true, force: true });
   const tarball = join(temporary, filename);
