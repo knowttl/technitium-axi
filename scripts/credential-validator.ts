@@ -19,13 +19,51 @@ ajv.addSchema({
     profiles: { type: 'object', propertyNames: { pattern: profileName }, additionalProperties: { $ref: 'profile' } },
   },
 }, 'config');
+const ucs2lengthHelper = `function ucs2length(str) {
+  const len = str.length;
+  let length = 0;
+  let pos = 0;
+  let value;
+  while (pos < len) {
+    length++;
+    value = str.charCodeAt(pos++);
+    if (value >= 0xd800 && value <= 0xdbff && pos < len) {
+      value = str.charCodeAt(pos);
+      if ((value & 0xfc00) === 0xdc00) pos++;
+    }
+  }
+  return length;
+}`;
 const generate = (typeof standaloneCode === 'function' ? standaloneCode : standaloneCode.default) as typeof standaloneCode.default;
-const code = generate(ajv, { profile: 'profile', config: 'config' }).replace(/^"use strict";/, '');
-const content = `import { createRequire } from 'node:module';\nconst require = createRequire(import.meta.url);\n${code}\n`;
-const destination = fileURLToPath(new URL('../dist/credential-validator.js', import.meta.url));
+const rawCode = generate(ajv, { profile: 'profile', config: 'config' }).replace(/^"use strict";/, '');
+const code = rawCode.replaceAll('require("ajv/dist/runtime/ucs2length").default', 'ucs2length');
+if (/\brequire\s*\(|from\s+['"]ajv/.test(code)) {
+  throw new Error('Generated credential validator still references runtime require or ajv');
+}
+const content = `${ucs2lengthHelper}\n${code}\n`;
+const sourceDestination = fileURLToPath(new URL('../src/credential-validator.js', import.meta.url));
+const distDestination = fileURLToPath(new URL('../dist/credential-validator.js', import.meta.url));
 if (process.argv.includes('--check')) {
-  if (await readFile(destination, 'utf8') !== content) throw new Error('Credential validator is stale; run npm run build');
+  let current: string;
+  try {
+    current = await readFile(sourceDestination, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      throw new Error('Credential validator is missing; run npm run build');
+    }
+    throw error;
+  }
+  if (current !== content) throw new Error('Credential validator is stale; run npm run build');
+  try {
+    if (await readFile(distDestination, 'utf8') !== content) {
+      throw new Error('Built credential validator is stale; run npm run build');
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
 } else {
-  await mkdir(dirname(destination), { recursive: true });
-  await writeFile(destination, content);
+  await mkdir(dirname(sourceDestination), { recursive: true });
+  await writeFile(sourceDestination, content);
+  await mkdir(dirname(distDestination), { recursive: true });
+  await writeFile(distDestination, content);
 }
