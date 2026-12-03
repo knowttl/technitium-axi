@@ -1,8 +1,7 @@
-import { readFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { Ajv } from 'ajv';
+import { config as validateConfig, profile as validateProfile } from './credential-validator.js';
 import { PrivateFiles } from './private-file.js';
 import { invalid, ToolError } from './errors.js';
 
@@ -75,15 +74,12 @@ export function readOnly(): boolean {
   return invalid('TECHNITIUM_AXI_READ_ONLY must be a boolean');
 }
 
-async function validator() {
-  const schema = JSON.parse(await readFile(new URL('../axi-credential.schema.json', import.meta.url), 'utf8'));
-  const ajv = new Ajv({ strict: true });
-  ajv.addKeyword({ keyword: 'x-secret', schemaType: 'boolean' });
-  return { profile: ajv.compile<Profile>(schema), config: ajv.compile<Config>({
-    type: 'object', additionalProperties: false, required: ['version', 'profiles'],
-    properties: { version: { const: 1 }, defaultProfile: { type: 'string', pattern: profileName },
-      profiles: { type: 'object', propertyNames: { pattern: profileName }, additionalProperties: schema } },
-  }) };
+function isProfile(value: unknown): value is Profile {
+  return validateProfile(value);
+}
+
+function isConfig(value: unknown): value is Config {
+  return validateConfig(value);
 }
 
 export async function loadConfig(path: string, explicit = false): Promise<Config> {
@@ -96,7 +92,7 @@ export async function loadConfig(path: string, explicit = false): Promise<Config
   }
   let config: unknown;
   try { config = JSON.parse(raw); } catch { invalid('Config must contain valid JSON'); }
-  if (!(await validator()).config(config)) invalid('Invalid config, profile fields or SecretRef');
+  if (!isConfig(config)) invalid('Invalid config, profile fields or SecretRef');
   for (const profile of Object.values(config.profiles)) {
     validateOrigin(profile);
     if (profile.caFile) profile.caFile = resolve(dirname(path), profile.caFile);
@@ -124,7 +120,7 @@ export async function selectProfile(options: { config?: string; profile?: string
   } else if (envFields.length) {
     const value = Object.fromEntries(envFields.map(([field, suffix]) => [field, field === 'token'
       ? { env: 'TECHNITIUM_AXI_TOKEN' } : process.env[`TECHNITIUM_AXI_${suffix}`]]));
-    if (!(await validator()).profile(value)) invalid('Incomplete or invalid environment profile');
+    if (!isProfile(value)) invalid('Incomplete or invalid environment profile');
     if (value.caFile && !isAbsolute(value.caFile)) invalid('Environment caFile must be an absolute path');
     name = 'env'; source = 'environment'; profile = value;
   } else {

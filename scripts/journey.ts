@@ -3,7 +3,7 @@ import type { ChildProcess } from 'node:child_process';
 import type { RunOptions, RunResult, DiscoveryOutput } from './journey-types.ts';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmod, lstat, mkdtemp, mkdir, readdir, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, cp, lstat, mkdtemp, mkdir, readdir, readFile, readlink, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { homedir, loadavg, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +14,7 @@ import { credentialJourney, credentialTasks } from './credential-journey.ts';
 import { readJourney, readTasks, monitorTasks } from './read-journey.ts';
 import { writeJourney, writeTasks } from './write-journey.ts';
 import { closureJourney } from './closure-journey.ts';
+import { innerConcurrency, limiter } from './limit.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const args = process.argv.slice(2);
@@ -80,7 +81,7 @@ interface PackMetadata {
   filename: string; version: string; integrity: string; pins: Record<string, string>; sha256: string;
 }
 interface PackedPackage extends PackMetadata {
-  bytes: Buffer;
+  bytes: Buffer; entry: string;
 }
 const packCache = join(root, 'node_modules', '.cache', 'technitium-axi-pack');
 const sha256Of = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
@@ -109,7 +110,7 @@ async function readPacked(entry: string): Promise<PackedPackage | undefined> {
     const metadata = JSON.parse(await readFile(join(entry, 'pack.json'), 'utf8')) as PackMetadata;
     const bytes = await readFile(join(entry, metadata.filename));
     assert.equal(sha256Of(bytes), metadata.sha256, `Cached package changed; remove ${packCache}`);
-    return { ...metadata, bytes };
+    return { ...metadata, bytes, entry };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw error;
@@ -163,10 +164,109 @@ async function packOnce(temporary: string, env: NodeJS.ProcessEnv): Promise<Pack
     for (const name of await readdir(packCache)) {
       if (name !== digest && !name.startsWith('.')) await rm(join(packCache, name), { recursive: true, force: true });
     }
-    return { ...metadata, bytes };
+    return { ...metadata, bytes, entry };
   } finally {
     await rm(staging, { recursive: true, force: true });
   }
+}
+const installManifestName = '.install-manifest.json';
+async function treeDigest(rootDir: string): Promise<string | undefined> {
+  const entries: string[] = [];
+  let unsupported = false;
+  const walk = async (relative: string): Promise<void> => {
+    const names = (await readdir(join(rootDir, relative))).sort();
+    await Promise.all(names.map(async name => {
+      if (unsupported || (!relative && name === installManifestName)) return;
+      const path = relative ? join(relative, name) : name;
+      const full = join(rootDir, path);
+      const status = await lstat(full);
+      if (status.isSymbolicLink()) entries.push(`link\0${path}\0${await readlink(full)}`);
+      else if (status.isDirectory()) await walk(path);
+      else if (status.isFile()) entries.push(`file\0${path}\0${status.mode & 0o7777}\0${sha256Of(await readFile(full))}`);
+      else unsupported = true;
+    }));
+  };
+  await walk('');
+  if (unsupported) return undefined;
+  entries.sort();
+  const digest = createHash('sha256');
+  for (const entry of entries) digest.update(`${entry}\n`);
+  return digest.digest('hex');
+}
+async function verifyPackagePins(prefix: string, pins: Record<string, string>): Promise<boolean> {
+  const binary = join(prefix, 'node_modules', '.bin', 'technitium-axi');
+  const packageRoot = join(prefix, 'node_modules', '@knowttl', 'technitium-axi');
+  try {
+    if (await realpath(binary) !== join(packageRoot, 'bin', 'technitium-axi.js')) return false;
+    const pinned = await Promise.all(Object.entries(pins).map(async ([file, expected]) => {
+      const full = join(packageRoot, file);
+      const status = await lstat(full);
+      return status.isFile() && sha256Of(await readFile(full)) === expected;
+    }));
+    return pinned.every(Boolean);
+  } catch {
+    return false;
+  }
+}
+async function verifyInstalled(prefix: string, pins: Record<string, string>, tarballSha256: string): Promise<boolean> {
+  try {
+    const manifestPath = join(prefix, installManifestName);
+    if (!(await lstat(manifestPath)).isFile()) return false;
+    const parsed: unknown = JSON.parse(await readFile(manifestPath, 'utf8'));
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return false;
+    const manifest = parsed as { tarballSha256?: unknown; treeDigest?: unknown };
+    if (manifest.tarballSha256 !== tarballSha256 || typeof manifest.treeDigest !== 'string') return false;
+    if (!await verifyPackagePins(prefix, pins)) return false;
+    const digest = await treeDigest(prefix);
+    return digest !== undefined && digest === manifest.treeDigest;
+  } catch {
+    return false;
+  }
+}
+async function installOnce(entry: string, filename: string, bytes: Buffer, pins: Record<string, string>, tarballSha256: string, env: NodeJS.ProcessEnv): Promise<string> {
+  const destination = join(entry, 'installed');
+  if (await verifyInstalled(destination, pins, tarballSha256)) return destination;
+  const staging = await mkdtemp(join(packCache, '.install-'));
+  try {
+    const stagedTarball = join(staging, filename);
+    await writeFile(stagedTarball, bytes);
+    const installed = await run('npm', ['install', '--prefix', staging, '--offline', '--ignore-scripts', '--no-package-lock', stagedTarball],
+      { cwd: staging, env });
+    assert.equal(installed.code, 0, installed.stderr);
+    await rm(stagedTarball, { force: true });
+    assert.ok(await verifyPackagePins(staging, pins), 'Staged journey install failed package pin verification');
+    const digest = await treeDigest(staging);
+    assert.ok(digest, 'Staged journey install contained unsupported file types');
+    await writeFile(join(staging, installManifestName), JSON.stringify({ tarballSha256, treeDigest: digest }));
+    if (!await renamePacked(staging, destination) && !await verifyInstalled(destination, pins, tarballSha256)) {
+      await rm(destination, { recursive: true, force: true });
+      if (!await renamePacked(staging, destination)) assert.ok(await verifyInstalled(destination, pins, tarballSha256));
+    }
+    return destination;
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
+}
+async function installTo(entry: string, filename: string, bytes: Buffer, pins: Record<string, string>, tarballSha256: string, temporary: string, env: NodeJS.ProcessEnv): Promise<string> {
+  const prefix = join(temporary, 'installed');
+  try {
+    const cachedPrefix = await installOnce(entry, filename, bytes, pins, tarballSha256, env);
+    await cp(cachedPrefix, prefix, { recursive: true, verbatimSymlinks: true });
+    if (await verifyInstalled(prefix, pins, tarballSha256)) {
+      await rm(join(prefix, installManifestName), { force: true });
+      return prefix;
+    }
+  } catch (error) {
+    if (cancellation.signal.aborted) throw error;
+  }
+  await rm(prefix, { recursive: true, force: true });
+  const tarball = join(temporary, filename);
+  await writeFile(tarball, bytes);
+  const installed = await run('npm', ['install', '--prefix', prefix, '--offline', '--ignore-scripts', '--no-package-lock', tarball],
+    { cwd: temporary, env });
+  assert.equal(installed.code, 0, installed.stderr);
+  assert.ok(await verifyPackagePins(prefix, pins), 'Fallback journey install failed package pin verification');
+  return prefix;
 }
 
 const interfaces = (await readFile('/proc/net/dev', 'utf8')).split('\n').slice(2).filter(line => line.includes(':')).map(line => line.split(':')[0]!.trim());
@@ -198,13 +298,8 @@ try {
     const generated = await run('npm', ['run', 'check:generated'], { env: installEnvironment });
     assert.equal(generated.code, 0, generated.stdout + generated.stderr);
   }
-  const { filename, version, integrity, pins: packagePins, sha256, bytes } = await packOnce(temporary, installEnvironment);
-  const tarball = join(temporary, filename);
-  await writeFile(tarball, bytes);
-  const prefix = join(temporary, 'installed');
-  const installed = await run('npm', ['install', '--prefix', prefix, '--offline', '--ignore-scripts', '--no-package-lock', tarball],
-    { cwd: temporary, env: installEnvironment });
-  assert.equal(installed.code, 0, installed.stderr);
+  const { filename, version, integrity, pins: packagePins, sha256, bytes, entry: packEntry } = await packOnce(temporary, installEnvironment);
+  const prefix = await installTo(packEntry, filename, bytes, packagePins, sha256, temporary, installEnvironment);
   const executable = join(prefix, 'node_modules', '.bin', 'technitium-axi');
   const packageRoot = join(prefix, 'node_modules', '@knowttl', 'technitium-axi');
   assert.equal(await realpath(executable), join(packageRoot, 'bin', 'technitium-axi.js'));
@@ -260,11 +355,20 @@ try {
     const contract = JSON.parse(inventory.stdout);
     assert.deepEqual(contract, JSON.parse(await readFile(join(packageRoot, 'command-inventory.json'), 'utf8')));
     assert.deepEqual(contract.commands.map((command: { command: string }) => command.command), setup.response.commands);
-    for (const command of contract.commands) {
-      const result = await invoke([command.command, '--help']);
-      assert.equal(result.code, 0, result.stderr);
-      assert.equal((decode(result.stdout) as unknown as DiscoveryOutput).command, command.command);
-    }
+    const discoveryLimit = limiter(innerConcurrency());
+    let discoveryFailed = false;
+    const discoveryResults = await Promise.allSettled(contract.commands.map((command: { command: string }) => discoveryLimit(async () => {
+      if (discoveryFailed) return;
+      try {
+        const result = await invoke([command.command, '--help']);
+        assert.equal(result.code, 0, result.stderr);
+        assert.equal((decode(result.stdout) as unknown as DiscoveryOutput).command, command.command);
+      } catch (error) {
+        discoveryFailed = true;
+        throw error;
+      }
+    })));
+    for (const result of discoveryResults) if (result.status === 'rejected') throw result.reason;
     checks.push('native:inventory-discovery');
     for (const argv of [['--bogus'], ['schema', '--bogus'], ['bogus'], ['schema', 'extra'], ['--token=inline-canary']]) {
       const result = await invoke(argv);

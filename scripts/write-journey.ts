@@ -16,6 +16,8 @@ import { adminAccountsJourney, adminAccountsTasks } from './admin-accounts-journ
 import { clusterJourney, clusterTasks } from './cluster-journey.ts';
 import { readJourney } from './read-journey.ts';
 import { ssoLdapJourney, ssoLdapTasks } from './sso-ldap-journey.ts';
+import { fakeVendors } from './vendor-fixture.ts';
+import { innerConcurrency, runWorkers } from './limit.ts';
 
 interface FixtureRecord { name: string; type: string; ttl: number; rData: Record<string, unknown> }
 interface RecordRow {
@@ -466,93 +468,139 @@ export async function writeJourney({ task, temporary, env, run, executable, vend
       for (const canary of [token, secret, pemBytes, encodeURIComponent(secret), Buffer.from(secret).toString('base64')]) assert.ok(!contents.includes(canary));
     }
   }
-  if (zoneTasks.includes(task)) await zoneJourney({ task, directory, env, run, executable, vendors, config, token, configure, success, failure, execute });
+  if (zoneTasks.includes(task)) await zoneJourney({ task, directory, env, run, executable, vendors, config, token, secret, configure, success, failure, execute });
   if (['B3.02', 'B3.OP-049', 'B3.OP-051', 'B3.OP-052'].includes(task)) {
     await configure(['OP-049', 'OP-051', 'OP-052']);
     const numericTypes: Record<string, string> = { A: '1', SOA: '6', TXT: '16', DNAME: '39', ANAME: '65280', FWD: '65281', APP: '65282' };
-    for (const row of matrix.rows.flatMap(row => numericTypes[row.type] ? [row, { ...row, inputType: numericTypes[row.type] }] : [row])) {
-      let records: FixtureRecord[] = [];
-      let related: FixtureRecord[] = [];
-      const owner = row.updateOnly ? 'example.test' : 'www.example.test';
-      const keep = { name: 'keep.example.test', type: 'TXT', ttl: 60, rData: { text: 'keep' } };
-      const firstKey = Object.keys(row.data)[0]!;
-      const siblingData = { ...row.data, [firstKey]: row.sibling ?? (typeof row.data[firstKey!] === 'number' ? (row.data[firstKey!] as number) + 1 : `sibling.${row.data[firstKey!]}`) };
-      const comparison = { name: row.updateOnly ? 'keep.test' : row.singleton ? 'other.example.test' : owner, type: row.type, ttl: 60, rData: siblingData };
-      records = [keep, comparison];
-      const params = { zone: 'example.test', domain: owner, type: row.type, ttl: 60, ...row.data, ...row.addOptions };
-      const recordInput = (parameters: Record<string, unknown>) => ({ parameters: { ...parameters, type: row.inputType ?? row.type } });
-      const dataKeys = Object.keys(row.data);
-      const select = (p: Record<string, string>) => records.findIndex(record => record.name === p.domain && record.type === p.type &&
-        (row.singleton || dataKeys.every(key => String(record.rData[key]) === p[key])));
-      vendors.responders.set('/api/zones/records/add', (_incoming, bytes) => {
-        const p = Object.fromEntries(new URLSearchParams(bytes.toString()));
-        const expected = row.singleton && p.overwrite === 'true' ? { ...params, ...row.updated } : params;
-        for (const [key, value] of Object.entries(expected)) assert.equal(p[key], String((value as { env?: string })?.env ? secret : Array.isArray(value) ? value.join(',') : value), `${row.type} add ${key}`);
-        if (row.singleton && select(p) >= 0 && p.overwrite !== 'true') return { body: { status: 'error' } };
-        if (row.singleton && select(p) >= 0) records.splice(select(p), 1);
-        records.push({ name: p.domain!, type: p.type!, ttl: Number(p.ttl), rData: { ...(row.singleton && p.overwrite === 'true' ? row.updated : row.data) } });
-        if (row.related && p.ptr === 'true' && p.updateSvcbHints === 'true') related = row.related.add;
-        return { body: { status: 'ok' } };
-      });
-      vendors.responders.set('/api/zones/records/update', (_incoming, bytes) => {
-        const p = Object.fromEntries(new URLSearchParams(bytes.toString()));
-        for (const [key, value] of Object.entries(row.updateOptions ?? {})) assert.equal(p[key], String((value as { env?: string })?.env ? secret : Array.isArray(value) ? value.join(',') : value), `${row.type} update ${key}`);
-        assert.deepEqual(Object.fromEntries(Object.entries(row.replacement).map(([key]) => [key, p[key]])), Object.fromEntries(Object.entries(row.replacement).map(([key, value]) => [key, String(value)])));
-        const index = select(p);
-        assert.ok(index >= 0, 'Exact record selector must preserve siblings');
-        records[index] = { name: (p.newDomain ?? p.domain)!, type: row.type, ttl: Number(p.ttl), rData: row.updated };
-        if (row.related && p.ptr === 'true' && p.updateSvcbHints === 'true') related = row.related.update;
-        return { body: { status: 'ok' } };
-      });
-      vendors.responders.set('/api/zones/records/delete', (_incoming, bytes) => {
-        const p = Object.fromEntries(new URLSearchParams(bytes.toString()));
-        const index = records.findIndex(record => record.name === p.domain && record.type === p.type &&
-          (row.singleton || Object.entries(record.rData).every(([key, value]) => String(value) === p[key])));
-        assert.ok(index >= 0);
-        records.splice(index, 1);
-        return { body: { status: 'ok' } };
-      });
-      vendors.responders.set('/api/zones/records/get', () => ({ body: { status: 'ok', response: { zone: { name: 'example.test', type: 'Primary' }, records: serverRecords([...records, ...related]) } } }));
-      const readback = async (expected: FixtureRecord[], expectedRelated: FixtureRecord[] = []) => {
-        const result = join(directory, `records-${sequence++}.json`);
-        const read = await run(executable, ['zone', 'record', 'get', '--domain', 'example.test', '--zone', 'example.test', '--list-zone', 'true', '--config', config, '--result-file', result, '--json'], { env: { ...env, WRITE_TOKEN: token } });
-        assert.equal(read.code, 0, read.stdout + read.stderr);
-        assert.deepEqual(JSON.parse(await readFile(result, 'utf8')).response.records, serverRecords([...expected, ...expectedRelated]));
-        // The tool's own projection must carry every rData field the server reported for this record type.
-        const projected = JSON.parse(read.stdout);
-        assert.deepEqual(projected.response.records.map(({ name, type, ttl, rData }: FixtureRecord) => ({ name, type, ttl, rData })), serverRecords([...expected, ...expectedRelated]));
-        assert.equal(projected.output.complete, true);
-      };
-      const first = { name: owner, type: row.type, ttl: 60, rData: row.data };
-      if (row.updateOnly) {
-        records.push(first);
-        await failure('USAGE', 'zone record add', recordInput(params));
-      } else await execute('zone record add', recordInput(params));
-      await readback([keep, comparison, first], row.related!?.add);
-      if (row.singleton && !row.updateOnly) {
-        const duplicate = recordInput({ ...params, overwrite: false });
-        await failure('UPSTREAM_ERROR', 'zone record add', duplicate, ['--execute', '--confirm', (await success('zone record add', duplicate)).preview.digest]);
-        await readback([keep, comparison, first]);
-        await execute('zone record add', recordInput({ ...params, ...row.updated, overwrite: true }));
-        await readback([keep, comparison, { ...first, rData: row.updated }]);
+    const rows = matrix.rows.flatMap(row => numericTypes[row.type] ? [row, { ...row, inputType: numericTypes[row.type] }] : [row]);
+    const workers = Math.min(innerConcurrency(), rows.length);
+    await runWorkers(workers, async (worker, aborted) => {
+      const workerDir = join(directory, `records-worker-${worker}`);
+      const workerStateDir = join(workerDir, 'state');
+      await mkdir(workerStateDir, { recursive: true, mode: 0o700 });
+      const workerVendors = await fakeVendors(workerDir);
+      try {
+        workerVendors.tokens.set('alpha', token);
+        const workerConfig = join(workerDir, 'config.json');
+        await writeFile(workerConfig, JSON.stringify({ version: 1, profiles: { alpha: {
+          ...profile, origin: workerVendors.origins[0], caFile: workerVendors.caFile,
+          writes: { allowWrites: true, operations: ['OP-049', 'OP-051', 'OP-052'] },
+        } } }), { mode: 0o600 });
+        let seq = 0;
+        const workerEnv = { ...env, XDG_STATE_HOME: workerStateDir, LOCALAPPDATA: workerStateDir, WRITE_TOKEN: token, OPERATION_SECRET: secret };
+        const workerInvoke = async (command: string, input: WriteInput, flags: string[] = []) => {
+          const file = join(workerDir, `input-${seq++}.json`);
+          await writeFile(file, JSON.stringify(input), { mode: 0o600 });
+          const result = await run(executable, [...command.split(' '), '--input-file', file, '--config', workerConfig, '--json', ...flags], { env: workerEnv });
+          assert.equal(result.stderr, '', result.stderr);
+          for (const canary of [token, secret]) for (const form of [canary, encodeURIComponent(canary), JSON.stringify(canary).slice(1, -1), Buffer.from(canary).toString('base64')]) assert.ok(!result.stdout.includes(form), result.stdout);
+          return { ...result, value: JSON.parse(result.stdout) };
+        };
+        const workerSuccess = async (command: string, input: WriteInput, flags: string[] = []) => {
+          const result = await workerInvoke(command, input, flags);
+          assert.equal(result.code, 0, `${command} [${Object.keys(input.parameters).join(',')}]: ${result.stdout}`);
+          return result.value;
+        };
+        const workerFailure = async (code: string, command: string, input: WriteInput, flags: string[] = []) => {
+          const result = await workerInvoke(command, input, flags);
+          assert.notEqual(result.code, 0, result.stdout);
+          assert.equal(result.value.error.code, code, result.stdout);
+          return result.value;
+        };
+        const workerExecute = async (command: string, input: WriteInput) => {
+          const preview = await workerSuccess(command, input);
+          return await workerSuccess(command, input, ['--execute', '--confirm', preview.preview.digest]);
+        };
+        for (let i = worker; i < rows.length; i += workers) {
+          if (aborted()) break;
+          const row = rows[i]!;
+          let records: FixtureRecord[] = [];
+          let related: FixtureRecord[] = [];
+          const owner = row.updateOnly ? 'example.test' : 'www.example.test';
+          const keep = { name: 'keep.example.test', type: 'TXT', ttl: 60, rData: { text: 'keep' } };
+          const firstKey = Object.keys(row.data)[0]!;
+          const siblingData = { ...row.data, [firstKey]: row.sibling ?? (typeof row.data[firstKey!] === 'number' ? (row.data[firstKey!] as number) + 1 : `sibling.${row.data[firstKey!]}`) };
+          const comparison = { name: row.updateOnly ? 'keep.test' : row.singleton ? 'other.example.test' : owner, type: row.type, ttl: 60, rData: siblingData };
+          records = [keep, comparison];
+          const params = { zone: 'example.test', domain: owner, type: row.type, ttl: 60, ...row.data, ...row.addOptions };
+          const recordInput = (parameters: Record<string, unknown>) => ({ parameters: { ...parameters, type: row.inputType ?? row.type } });
+          const dataKeys = Object.keys(row.data);
+          const select = (p: Record<string, string>) => records.findIndex(record => record.name === p.domain && record.type === p.type &&
+            (row.singleton || dataKeys.every(key => String(record.rData[key]) === p[key])));
+          workerVendors.responders.set('/api/zones/records/add', (_incoming, bytes) => {
+            const p = Object.fromEntries(new URLSearchParams(bytes.toString()));
+            const expected = row.singleton && p.overwrite === 'true' ? { ...params, ...row.updated } : params;
+            for (const [key, value] of Object.entries(expected)) assert.equal(p[key], String((value as { env?: string })?.env ? secret : Array.isArray(value) ? value.join(',') : value), `${row.type} add ${key}`);
+            if (row.singleton && select(p) >= 0 && p.overwrite !== 'true') return { body: { status: 'error' } };
+            if (row.singleton && select(p) >= 0) records.splice(select(p), 1);
+            records.push({ name: p.domain!, type: p.type!, ttl: Number(p.ttl), rData: { ...(row.singleton && p.overwrite === 'true' ? row.updated : row.data) } });
+            if (row.related && p.ptr === 'true' && p.updateSvcbHints === 'true') related = row.related.add;
+            return { body: { status: 'ok' } };
+          });
+          workerVendors.responders.set('/api/zones/records/update', (_incoming, bytes) => {
+            const p = Object.fromEntries(new URLSearchParams(bytes.toString()));
+            for (const [key, value] of Object.entries(row.updateOptions ?? {})) assert.equal(p[key], String((value as { env?: string })?.env ? secret : Array.isArray(value) ? value.join(',') : value), `${row.type} update ${key}`);
+            assert.deepEqual(Object.fromEntries(Object.entries(row.replacement).map(([key]) => [key, p[key]])), Object.fromEntries(Object.entries(row.replacement).map(([key, value]) => [key, String(value)])));
+            const index = select(p);
+            assert.ok(index >= 0, 'Exact record selector must preserve siblings');
+            records[index] = { name: (p.newDomain ?? p.domain)!, type: row.type, ttl: Number(p.ttl), rData: row.updated };
+            if (row.related && p.ptr === 'true' && p.updateSvcbHints === 'true') related = row.related.update;
+            return { body: { status: 'ok' } };
+          });
+          workerVendors.responders.set('/api/zones/records/delete', (_incoming, bytes) => {
+            const p = Object.fromEntries(new URLSearchParams(bytes.toString()));
+            const index = records.findIndex(record => record.name === p.domain && record.type === p.type &&
+              (row.singleton || Object.entries(record.rData).every(([key, value]) => String(value) === p[key])));
+            assert.ok(index >= 0);
+            records.splice(index, 1);
+            return { body: { status: 'ok' } };
+          });
+          workerVendors.responders.set('/api/zones/records/get', () => ({ body: { status: 'ok', response: { zone: { name: 'example.test', type: 'Primary' }, records: serverRecords([...records, ...related]) } } }));
+          const readback = async (expected: FixtureRecord[], expectedRelated: FixtureRecord[] = []) => {
+            const result = join(workerDir, `records-${seq++}.json`);
+            const read = await run(executable, ['zone', 'record', 'get', '--domain', 'example.test', '--zone', 'example.test', '--list-zone', 'true', '--config', workerConfig, '--result-file', result, '--json'], { env: workerEnv });
+            assert.equal(read.code, 0, read.stdout + read.stderr);
+            assert.deepEqual(JSON.parse(await readFile(result, 'utf8')).response.records, serverRecords([...expected, ...expectedRelated]));
+            // The tool's own projection must carry every rData field the server reported for this record type.
+            const projected = JSON.parse(read.stdout);
+            assert.deepEqual(projected.response.records.map(({ name, type, ttl, rData }: FixtureRecord) => ({ name, type, ttl, rData })), serverRecords([...expected, ...expectedRelated]));
+            assert.equal(projected.output.complete, true);
+          };
+          const first = { name: owner, type: row.type, ttl: 60, rData: row.data };
+          if (row.updateOnly) {
+            records.push(first);
+            await workerFailure('USAGE', 'zone record add', recordInput(params));
+          } else await workerExecute('zone record add', recordInput(params));
+          await readback([keep, comparison, first], row.related!?.add);
+          if (row.singleton && !row.updateOnly) {
+            const duplicate = recordInput({ ...params, overwrite: false });
+            await workerFailure('UPSTREAM_ERROR', 'zone record add', duplicate, ['--execute', '--confirm', (await workerSuccess('zone record add', duplicate)).preview.digest]);
+            await readback([keep, comparison, first]);
+            await workerExecute('zone record add', recordInput({ ...params, ...row.updated, overwrite: true }));
+            await readback([keep, comparison, { ...first, rData: row.updated }]);
+          }
+          const update: Record<string, unknown> = { ...params, ...row.replacement, ...row.updateOptions, ttl: 0 };
+          delete update.overwrite;
+          if (row.singleton) for (const key of dataKeys) if (!Object.hasOwn(row.replacement, key)) delete update[key];
+          await workerExecute('zone record update', recordInput(update));
+          const rData = row.updated;
+          const updated = { name: (update.newDomain as string | undefined) ?? owner, type: row.type, ttl: 0, rData };
+          await readback([keep, comparison, updated], row.related!?.update);
+          const remove = { zone: 'example.test', domain: updated.name, type: row.type, ...(row.singleton ? {} : rData) };
+          if (row.updateOnly) await workerFailure('USAGE', 'zone record delete', recordInput(remove));
+          else {
+            // The server deletes owner-and-type singletons without comparing a value, so a value selector must be refused.
+            if (row.singleton) await workerFailure('USAGE', 'zone record delete', recordInput({ ...remove, ...rData }));
+            await workerExecute('zone record delete', recordInput(remove));
+            await readback([keep, comparison], row.related!?.update);
+          }
+          await workerFailure('USAGE', 'zone record add', { parameters: { ...params, unexpected: true } });
+        }
+      } finally {
+        vendors.traces.push(...workerVendors.traces);
+        await workerVendors.close();
       }
-      const update: Record<string, unknown> = { ...params, ...row.replacement, ...row.updateOptions, ttl: 0 };
-      delete update.overwrite;
-      if (row.singleton) for (const key of dataKeys) if (!Object.hasOwn(row.replacement, key)) delete update[key];
-      await execute('zone record update', recordInput(update));
-      const rData = row.updated;
-      const updated = { name: (update.newDomain as string | undefined) ?? owner, type: row.type, ttl: 0, rData };
-      await readback([keep, comparison, updated], row.related!?.update);
-      const remove = { zone: 'example.test', domain: updated.name, type: row.type, ...(row.singleton ? {} : rData) };
-      if (row.updateOnly) await failure('USAGE', 'zone record delete', recordInput(remove));
-      else {
-        // The server deletes owner-and-type singletons without comparing a value, so a value selector must be refused.
-        if (row.singleton) await failure('USAGE', 'zone record delete', recordInput({ ...remove, ...rData }));
-        await execute('zone record delete', recordInput(remove));
-        await readback([keep, comparison], row.related!?.update);
-      }
-      await failure('USAGE', 'zone record add', { parameters: { ...params, unexpected: true } });
-    }
+    });
     const original = { name: 'alias.example.test', type: 'CNAME', ttl: 60, rData: { cname: 'target.test' } };
     let remaining = [original];
     vendors.responders.set('/api/zones/records/update', (_incoming, bytes) => {

@@ -3,7 +3,6 @@ import type { JourneyContext, CatalogueOutput } from './journey-types.ts';
 import type { ReadContract } from '../src/read-contracts.ts';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import source from '../tests/fixtures/source-inventory.json' with { type: 'json' };
@@ -11,7 +10,7 @@ import { credentialJourney } from './credential-journey.ts';
 import { readJourney } from './read-journey.ts';
 import { writeJourney, writeTasks } from './write-journey.ts';
 import { fakeVendors } from './vendor-fixture.ts';
-import { limiter } from './limit.ts';
+import { innerConcurrency, limiter } from './limit.ts';
 
 interface ClosureContext extends Omit<JourneyContext, 'vendors' | 'task'> {
   packageRoot: string; packagePins: Record<string, string>;
@@ -93,8 +92,13 @@ export async function closureJourney({ temporary, env, run, executable, packageR
   assert.equal(source.operations.flatMap(row => row.aliases).length, 2);
   assert.ok(obsolete.every(path => !routes.has(path)), 'An obsolete spelling is advertised as a supported source route');
   checks.push('native:pinned-routes-aliases-and-obsolete-spellings');
+  const concurrency = innerConcurrency();
+  const limit = limiter(concurrency);
+  const spawnLimit = limiter(concurrency);
+  const limitedRun: ClosureContext['run'] = (cmd, argv, options) => spawnLimit(() => run(cmd, argv, options));
   const outcomes = [];
   let parameterCount = 0;
+  const helpChecks: { operation: (typeof source.operations)[number]; command: (typeof commands)[number] }[] = [];
   for (const operation of source.operations) {
     const contract = contracts.find(row => row.id === operation.id);
     const command = commands.find(row => row.operation === operation.id)!;
@@ -108,19 +112,35 @@ export async function closureJourney({ temporary, env, run, executable, packageR
     }
     const capabilities = command.input?.capabilities ?? [operation.id];
     assert.deepEqual(sorted(capabilities), sorted(operation.capabilities), `${operation.id} capability drift`);
-    const help = await invoke([...operation.command.split(' '), '--help']);
-    assert.equal(help.command, operation.command);
-    assert.deepEqual(help.flags, command.flags);
-    assert.deepEqual(help.arguments, command.arguments);
+    helpChecks.push({ operation, command });
     const task = outcomeTask(operation.id, operation.command, readContracts.find(row => row.id === operation.id));
     outcomes.push(...operation.capabilities.map(capability => ({ capability, operation: operation.id, task })));
   }
+  let helpFailed = false;
+  const helpResults = await Promise.allSettled(helpChecks.map(({ operation, command }) => limit(async () => {
+    if (helpFailed) return;
+    try {
+      const help = await invoke([...operation.command.split(' '), '--help']);
+      assert.equal(help.command, operation.command);
+      assert.deepEqual(help.flags, command.flags);
+      assert.deepEqual(help.arguments, command.arguments);
+    } catch (error) {
+      helpFailed = true;
+      throw error;
+    }
+  })));
+  for (const result of helpResults) if (result.status === 'rejected') throw result.reason;
   checks.push('native:all-operations-parameters-capabilities-and-public-help');
   const tasks = [...new Set([...outcomes.map(row => row.task), 'B2.05'])];
+  const heavyTasks = ['B4.OP-080', 'B3.OP-032', 'B3.02', 'B2.01', 'B2.05', 'B5.03', 'B4.dhcp', 'B5.admin-accounts', 'B3.dnssec', 'B3.OP-022', 'B3.OP-023'];
+  const scheduledTasks = [...tasks].sort((a, b) => {
+    const ai = heavyTasks.indexOf(a);
+    const bi = heavyTasks.indexOf(b);
+    return (ai === -1 ? heavyTasks.length : ai) - (bi === -1 ? heavyTasks.length : bi);
+  });
   const requests = new Set();
-  const limit = limiter(Math.min(4, availableParallelism()));
   let passed = 0;
-  const audits = await Promise.allSettled(tasks.map((task, index) => limit(async () => {
+  const audits = await Promise.allSettled(scheduledTasks.map((task, index) => limit(async () => {
     const directory = join(temporary, `audit-${index}`);
     await mkdir(directory, { mode: 0o700 });
     const home = join(directory, 'home');
@@ -129,7 +149,7 @@ export async function closureJourney({ temporary, env, run, executable, packageR
       APPDATA: join(home, 'config'), LOCALAPPDATA: join(home, 'state') };
     const vendors = await fakeVendors(directory);
     try {
-      const context = { task, temporary: directory, env: taskEnv, run, executable, vendors };
+      const context = { task, temporary: directory, env: taskEnv, run: limitedRun, executable, vendors };
       if (task.startsWith('B1.')) await credentialJourney(context);
       else if (task.startsWith('B2.')) await readJourney(context);
       else await writeJourney(context);
