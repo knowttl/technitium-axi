@@ -16,7 +16,7 @@ const deadlineMessage = 'Package contract exceeded its 30-second deadline';
 
 // Published source paths pinned by the package admission contract.
 const modules = ['cli', 'catalogue', 'read-contracts', 'archive-contract', 'reads', 'vendor',
-  'credentials', 'private-file', 'errors', 'write-contracts', 'writes', 'configuration', 'cluster', 'routing'];
+  'credentials', 'credential-validator', 'private-file', 'errors', 'write-contracts', 'writes', 'configuration', 'cluster', 'routing'];
 const files = ['package.json', 'README.md', 'LICENSE', 'bin/technitium-axi.js',
   'axi-credential.schema.json', 'command-inventory.json', ...modules.map(name => `dist/${name}.js`)];
 const temporary = mkdtempSync(join(tmpdir(), 'technitium-contract-'));
