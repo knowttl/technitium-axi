@@ -70,6 +70,7 @@ export const FULL_SUITE_FILES: ReadonlySet<string> = new Set([
   'src/errors.ts',
   'src/private-file.ts',
   'src/read-contracts.ts',
+  'src/reads.ts',
   'src/routing.ts',
   'src/vendor.ts',
   'src/write-contracts.ts',
@@ -85,51 +86,49 @@ export const FULL_SUITE_PREFIXES = [
 export const LEAF_TARGETS: Readonly<Record<string, LeafTarget>> = {
   'src/cluster.ts': {
     contract: true,
-    journeys: ['B5.03'],
+    journeys: ['B5.03', 'B6.01'],
   },
   'src/archive-contract.ts': {
     contract: true,
-    journeys: ['B2.04', 'B3.04', 'B4.02'],
+    journeys: ['B2.04', 'B3.04', 'B4.02', 'B6.01'],
     netnsTests: ['tests/apps-restore.test.ts'],
   },
-  'src/reads.ts': {
-    contract: true,
-    journeys: ['B2.01', 'B2.02', 'B2.03', 'B2.04', 'B2.05', 'B2.admin-reads'],
-  },
   'scripts/admin-accounts-journey.ts': {
-    journeys: ['B5.admin-accounts'],
+    journeys: ['B5.admin-accounts', 'B6.01'],
   },
   'scripts/apps-restore-journey.ts': {
+    journeys: ['B6.01'],
     netnsTests: ['tests/apps-restore.test.ts'],
   },
   'scripts/cluster-journey.ts': {
-    journeys: ['B5.03'],
+    journeys: ['B5.03', 'B6.01'],
   },
   'scripts/dhcp-journey.ts': {
-    journeys: ['B4.dhcp'],
+    journeys: ['B4.dhcp', 'B6.01'],
   },
   'scripts/dnssec-journey.ts': {
-    journeys: ['B3.dnssec'],
+    journeys: ['B3.dnssec', 'B6.01'],
   },
   'scripts/lists-cache-journey.ts': {
-    journeys: ['B3.lists-cache'],
+    journeys: ['B3.lists-cache', 'B6.01'],
   },
   'scripts/monitor-journey.ts': {
-    journeys: ['B2.05'],
+    journeys: ['B2.05', 'B6.01'],
   },
   'scripts/resolve-journey.ts': {
-    journeys: ['B3.lists-cache'],
+    journeys: ['B3.lists-cache', 'B6.01'],
   },
   'scripts/settings-journey.ts': {
-    journeys: ['B4.01', 'B4.02', 'B4.03', 'B4.OP-080', 'B4.OP-082', 'B4.OP-083', 'B4.OP-136', 'B4.OP-137'],
+    journeys: ['B4.01', 'B4.02', 'B4.03', 'B4.OP-080', 'B4.OP-082', 'B4.OP-083', 'B4.OP-136', 'B4.OP-137', 'B6.01'],
   },
   'scripts/sso-ldap-journey.ts': {
-    journeys: ['B5.sso-ldap'],
+    journeys: ['B5.sso-ldap', 'B6.01'],
   },
   'scripts/users-journey.ts': {
-    journeys: ['B5.01', 'B5.02', 'B5.CR-010'],
+    journeys: ['B5.01', 'B5.02', 'B5.CR-010', 'B6.01'],
   },
   'scripts/zone-journey.ts': {
+    journeys: ['B6.01'],
     netnsTests: ['tests/zone-writes.test.ts'],
   },
   'tests/apps-restore.test.ts': {
@@ -245,32 +244,38 @@ export function planSelective(changedFiles: readonly string[]): SelectivePlan {
   };
 }
 
+function gitErrorDetail(args: readonly string[], result: { status: number | null; error?: Error | undefined; stderr: string | null }): string {
+  return result.error?.message || (result.stderr ?? '').trim() || `git ${args[0] ?? ''} exited with status ${result.status}`;
+}
+
 function gitLines(args: string[]): { ok: true; lines: string[] } | { ok: false; error: string } {
   const result = spawnSync('git', args, { encoding: 'utf8' });
-  if (result.status !== 0) {
-    const detail = result.stderr.trim() || result.error?.message || `git ${args[0]} exited with status ${result.status}`;
-    return { ok: false, error: detail };
+  if (result.error || result.status !== 0) {
+    return { ok: false, error: gitErrorDetail(args, result) };
   }
-  return { ok: true, lines: result.stdout.split('\0').filter(Boolean) };
+  return { ok: true, lines: (result.stdout ?? '').split('\0').filter(Boolean) };
 }
 
 function detectChangedFiles(baseRef: string): { ok: true; files: string[] } | { ok: false; error: string } {
-  const mergeBase = spawnSync('git', ['merge-base', baseRef, 'HEAD'], { encoding: 'utf8' });
-  if (mergeBase.status !== 0) {
-    const detail = mergeBase.stderr.trim() || mergeBase.error?.message || `cannot resolve merge-base with ${baseRef}`;
-    return { ok: false, error: detail };
+  const mergeBaseArgs = ['merge-base', baseRef, 'HEAD'];
+  const mergeBase = spawnSync('git', mergeBaseArgs, { encoding: 'utf8' });
+  if (mergeBase.error || mergeBase.status !== 0) {
+    return { ok: false, error: gitErrorDetail(mergeBaseArgs, mergeBase) };
   }
-  const base = mergeBase.stdout.trim();
-  const diff = gitLines(['diff', '--name-only', '-z', base]);
+  const base = (mergeBase.stdout ?? '').trim();
+  const diff = gitLines(['diff', '--no-renames', '--name-only', '-z', base]);
   if (!diff.ok) return diff;
   const untracked = gitLines(['ls-files', '--others', '--exclude-standard', '-z']);
   if (!untracked.ok) return untracked;
   return { ok: true, files: [...diff.lines, ...untracked.lines] };
 }
 
-function runCommand(command: string, args: string[]): number {
+function runCommand(command: string, args: string[], extraEnv?: NodeJS.ProcessEnv): number {
   console.error(`selective: running ${command} ${args.join(' ')}`);
-  const result = spawnSync(command, args, { stdio: 'inherit' });
+  const result = spawnSync(command, args, {
+    stdio: 'inherit',
+    ...(extraEnv ? { env: { ...process.env, ...extraEnv } } : {}),
+  });
   if (result.error) {
     console.error(`selective: failed to launch ${command}: ${result.error.message}`);
     return 1;
@@ -293,25 +298,27 @@ function executePlan(plan: SelectivePlan): number {
     const status = runCommand('npm', ['run', 'check:generated']);
     if (status !== 0) return status;
   }
+  const requireNetnsEnv = { TECHNITIUM_AXI_TEST_REQUIRE_NETNS: '1' };
   if (plan.mode === 'full') {
-    const shellCommand = `npm test && node --test ${ALL_UNIT_TESTS.join(' ')}`;
-    return runCommand(process.execPath, ['scripts/netns.ts', 'sh', '-c', shellCommand]);
+    const unitStatus = runCommand(process.execPath, ['--test', ...ALL_UNIT_TESTS], requireNetnsEnv);
+    if (unitStatus !== 0) return unitStatus;
+    return runCommand(process.execPath, ['scripts/netns.ts', 'sh', '-c', 'npm test'], requireNetnsEnv);
+  }
+  if (plan.unitTests.length > 0) {
+    const status = runCommand(process.execPath, ['--test', ...plan.unitTests], requireNetnsEnv);
+    if (status !== 0) return status;
+  } else {
+    console.error('selective: skipping unrelated host unit tests');
   }
   const netnsCommands: string[] = [];
   if (plan.contract) netnsCommands.push('npm run test:contract');
   if (plan.journeys.length > 0) netnsCommands.push(`node scripts/run-journeys.ts ${plan.journeys.join(' ')}`);
   if (plan.netnsTests.length > 0) netnsCommands.push(`node --test ${plan.netnsTests.join(' ')}`);
   if (netnsCommands.length > 0) {
-    const status = runCommand(process.execPath, ['scripts/netns.ts', 'sh', '-c', netnsCommands.join(' && ')]);
+    const status = runCommand(process.execPath, ['scripts/netns.ts', 'sh', '-c', netnsCommands.join(' && ')], requireNetnsEnv);
     if (status !== 0) return status;
   } else {
     console.error('selective: skipping netns tier and journey suite (diff cannot affect packaged journeys)');
-  }
-  if (plan.unitTests.length > 0) {
-    const status = runCommand(process.execPath, ['--test', ...plan.unitTests]);
-    if (status !== 0) return status;
-  } else {
-    console.error('selective: skipping unrelated host unit tests');
   }
   return 0;
 }
