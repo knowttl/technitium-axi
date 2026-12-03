@@ -84,6 +84,7 @@ interface PackedPackage extends PackMetadata {
   bytes: Buffer; entry: string;
 }
 const packCache = join(root, 'node_modules', '.cache', 'technitium-axi-pack');
+const compileCache = join(root, 'node_modules', '.cache', 'technitium-axi-compile');
 const sha256Of = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 async function captureSource() {
   const digest = createHash('sha256').update(`${process.version}\0`);
@@ -196,6 +197,23 @@ async function installOnce(entry: string, filename: string, bytes: Buffer, env: 
     await rm(staging, { recursive: true, force: true });
   }
 }
+async function installTo(entry: string, filename: string, bytes: Buffer, temporary: string, env: NodeJS.ProcessEnv): Promise<string> {
+  const prefix = join(temporary, 'installed');
+  try {
+    const cachedPrefix = await installOnce(entry, filename, bytes, env);
+    await cp(cachedPrefix, prefix, { recursive: true, verbatimSymlinks: true });
+    return prefix;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    await rm(prefix, { recursive: true, force: true });
+    const tarball = join(temporary, filename);
+    await writeFile(tarball, bytes);
+    const installed = await run('npm', ['install', '--prefix', prefix, '--offline', '--ignore-scripts', '--no-package-lock', tarball],
+      { cwd: temporary, env });
+    assert.equal(installed.code, 0, installed.stderr);
+    return prefix;
+  }
+}
 
 const interfaces = (await readFile('/proc/net/dev', 'utf8')).split('\n').slice(2).filter(line => line.includes(':')).map(line => line.split(':')[0]!.trim());
 assert.deepEqual(interfaces, ['lo'], 'Run journeys in a loopback-only network namespace through npm run check:journey');
@@ -227,12 +245,9 @@ try {
     assert.equal(generated.code, 0, generated.stdout + generated.stderr);
   }
   const { filename, version, integrity, pins: packagePins, sha256, bytes, entry: packEntry } = await packOnce(temporary, installEnvironment);
-  const compileCache = join(packEntry, 'compile-cache');
   await mkdir(compileCache, { recursive: true });
   env.NODE_COMPILE_CACHE = compileCache;
-  const cachedPrefix = await installOnce(packEntry, filename, bytes, installEnvironment);
-  const prefix = closureTask ? join(temporary, 'installed') : cachedPrefix;
-  if (closureTask) await cp(cachedPrefix, prefix, { recursive: true, verbatimSymlinks: true });
+  const prefix = await installTo(packEntry, filename, bytes, temporary, installEnvironment);
   const executable = join(prefix, 'node_modules', '.bin', 'technitium-axi');
   const packageRoot = join(prefix, 'node_modules', '@knowttl', 'technitium-axi');
   assert.equal(await realpath(executable), join(packageRoot, 'bin', 'technitium-axi.js'));
