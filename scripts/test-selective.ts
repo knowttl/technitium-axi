@@ -1,4 +1,6 @@
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export interface LeafTarget {
@@ -25,6 +27,10 @@ export const DOCS_ONLY_FILES: ReadonlySet<string> = new Set([
   'README.md',
   'CONTRIBUTING.md',
   'CHANGELOG.md',
+]);
+
+export const REQUIRED_PACKAGE_DOCS: ReadonlySet<string> = new Set([
+  'README.md',
 ]);
 
 export const FULL_SUITE_FILES: ReadonlySet<string> = new Set([
@@ -90,14 +96,14 @@ export const LEAF_TARGETS: Readonly<Record<string, LeafTarget>> = {
   },
   'src/archive-contract.ts': {
     contract: true,
-    journeys: ['B2.04', 'B3.04', 'B4.02', 'B6.01'],
+    journeys: ['B2.04', 'B3.04', 'B4.02', 'B4.03', 'B5.CR-010', 'B6.01'],
     netnsTests: ['tests/apps-restore.test.ts'],
   },
   'scripts/admin-accounts-journey.ts': {
     journeys: ['B5.admin-accounts', 'B6.01'],
   },
   'scripts/apps-restore-journey.ts': {
-    journeys: ['B6.01'],
+    journeys: ['B5.CR-010', 'B6.01'],
     netnsTests: ['tests/apps-restore.test.ts'],
   },
   'scripts/cluster-journey.ts': {
@@ -135,7 +141,7 @@ export const LEAF_TARGETS: Readonly<Record<string, LeafTarget>> = {
     netnsTests: ['tests/apps-restore.test.ts'],
   },
   'tests/journey.test.ts': {
-    unitTests: ['tests/journey.test.ts'],
+    netnsTests: ['tests/journey.test.ts'],
   },
   'tests/private-file.test.ts': {
     unitTests: ['tests/private-file.test.ts'],
@@ -151,23 +157,33 @@ export const LEAF_TARGETS: Readonly<Record<string, LeafTarget>> = {
   },
 };
 
-const ALL_UNIT_TESTS = [
-  'tests/journey.test.ts',
+const HOST_UNIT_TESTS = [
   'tests/vendor.test.ts',
   'tests/private-file.test.ts',
   'tests/test-selective.test.ts',
 ] as const;
 
+const NETNS_FULL_TESTS = [
+  'tests/journey.test.ts',
+  'tests/zone-writes.test.ts',
+  'tests/apps-restore.test.ts',
+] as const;
+
 const normalizePath = (file: string): string =>
   file.trim().replaceAll('\\', '/').replace(/^\.\//, '');
 
-export const isDocsOnlyFile = (file: string): boolean =>
-  DOCS_ONLY_FILES.has(file) || (file.startsWith('docs/') && file.endsWith('.md'));
+export const isDocsOnlyFile = (file: string, exists: (path: string) => boolean = () => true): boolean => {
+  if (REQUIRED_PACKAGE_DOCS.has(file)) return exists(file);
+  return DOCS_ONLY_FILES.has(file) || (file.startsWith('docs/') && file.endsWith('.md'));
+};
 
 export const isFullSuiteTrigger = (file: string): boolean =>
   FULL_SUITE_FILES.has(file) || FULL_SUITE_PREFIXES.some(prefix => file.startsWith(prefix));
 
-export function planSelective(changedFiles: readonly string[]): SelectivePlan {
+export function planSelective(
+  changedFiles: readonly string[],
+  exists: (path: string) => boolean = path => existsSync(join(process.cwd(), path)),
+): SelectivePlan {
   const files = [...new Set(changedFiles.map(normalizePath).filter(Boolean))].sort();
   if (files.length === 0) {
     return {
@@ -183,7 +199,7 @@ export function planSelective(changedFiles: readonly string[]): SelectivePlan {
       unitTests: [],
     };
   }
-  if (files.every(isDocsOnlyFile)) {
+  if (files.every(file => isDocsOnlyFile(file, exists))) {
     return {
       mode: 'skip',
       reason: 'docs-only diff; skipping netns, journey, and unit tests',
@@ -199,7 +215,7 @@ export function planSelective(changedFiles: readonly string[]): SelectivePlan {
   }
   const triggers: string[] = [];
   for (const file of files) {
-    if (isDocsOnlyFile(file)) continue;
+    if (isDocsOnlyFile(file, exists)) continue;
     if (isFullSuiteTrigger(file) || !Object.hasOwn(LEAF_TARGETS, file)) {
       triggers.push(file);
     }
@@ -214,8 +230,8 @@ export function planSelective(changedFiles: readonly string[]): SelectivePlan {
       checkGenerated: true,
       contract: true,
       journeys: ['*'],
-      netnsTests: ['tests/zone-writes.test.ts', 'tests/apps-restore.test.ts'],
-      unitTests: [...ALL_UNIT_TESTS],
+      netnsTests: [...NETNS_FULL_TESTS],
+      unitTests: [...HOST_UNIT_TESTS],
     };
   }
   let contract = false;
@@ -300,12 +316,16 @@ function executePlan(plan: SelectivePlan): number {
   }
   const requireNetnsEnv = { TECHNITIUM_AXI_TEST_REQUIRE_NETNS: '1' };
   if (plan.mode === 'full') {
-    const unitStatus = runCommand(process.execPath, ['--test', ...ALL_UNIT_TESTS], requireNetnsEnv);
-    if (unitStatus !== 0) return unitStatus;
-    return runCommand(process.execPath, ['scripts/netns.ts', 'sh', '-c', 'npm test'], requireNetnsEnv);
+    const netnsStatus = runCommand(
+      process.execPath,
+      ['scripts/netns.ts', 'sh', '-c', 'npm test && node --test tests/journey.test.ts'],
+      requireNetnsEnv,
+    );
+    if (netnsStatus !== 0) return netnsStatus;
+    return runCommand(process.execPath, ['--test', ...HOST_UNIT_TESTS]);
   }
   if (plan.unitTests.length > 0) {
-    const status = runCommand(process.execPath, ['--test', ...plan.unitTests], requireNetnsEnv);
+    const status = runCommand(process.execPath, ['--test', ...plan.unitTests]);
     if (status !== 0) return status;
   } else {
     console.error('selective: skipping unrelated host unit tests');
@@ -354,8 +374,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         checkGenerated: true,
         contract: true,
         journeys: ['*'],
-        netnsTests: ['tests/zone-writes.test.ts', 'tests/apps-restore.test.ts'],
-        unitTests: [...ALL_UNIT_TESTS],
+        netnsTests: [...NETNS_FULL_TESTS],
+        unitTests: [...HOST_UNIT_TESTS],
       };
   if (dryRun) {
     console.log(JSON.stringify(plan, null, 2));

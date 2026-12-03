@@ -18,6 +18,7 @@ import {
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const selectiveScript = fileURLToPath(new URL('../scripts/test-selective.ts', import.meta.url));
+const gitAvailable = spawnSync('git', ['--version'], { stdio: 'ignore' }).status === 0;
 
 test('empty diff skips all checks', () => {
   const plan = planSelective([]);
@@ -30,8 +31,8 @@ test('empty diff skips all checks', () => {
   assert.deepEqual(plan.unitTests, []);
 });
 
-test('docs-only diffs skip tests and say so', () => {
-  const plan = planSelective(['README.md', 'CONTRIBUTING.md', 'docs/offline-checks.md', 'docs/reads.md']);
+test('docs-only content edits skip tests and say so', () => {
+  const plan = planSelective(['README.md', 'CONTRIBUTING.md', 'docs/offline-checks.md', 'docs/reads.md'], () => true);
   assert.equal(plan.mode, 'skip');
   assert.match(plan.reason, /docs-only/);
   assert.equal(plan.typecheck, false);
@@ -39,6 +40,16 @@ test('docs-only diffs skip tests and say so', () => {
   assert.deepEqual(plan.journeys, []);
   assert.deepEqual(plan.netnsTests, []);
   assert.deepEqual(plan.unitTests, []);
+});
+
+test('deleting or moving required package README.md triggers the full suite', () => {
+  const deleted = planSelective(['README.md'], () => false);
+  assert.equal(deleted.mode, 'full');
+  assert.deepEqual(deleted.triggers, ['README.md']);
+
+  const moved = planSelective(['README.md', 'docs/README.md'], path => path === 'docs/README.md');
+  assert.equal(moved.mode, 'full');
+  assert.deepEqual(moved.triggers, ['README.md']);
 });
 
 test('leaf source file runs its affected contract, domain journey, and B6.01 closure journey', () => {
@@ -49,6 +60,26 @@ test('leaf source file runs its affected contract, domain journey, and B6.01 clo
   assert.equal(plan.contract, true);
   assert.deepEqual(plan.journeys, ['B5.03', 'B6.01']);
   assert.deepEqual(plan.netnsTests, []);
+  assert.deepEqual(plan.unitTests, []);
+});
+
+test('archive-contract and apps-restore-journey include B4.03 and B5.CR-010', () => {
+  const archivePlan = planSelective(['src/archive-contract.ts']);
+  assert.equal(archivePlan.mode, 'selective');
+  assert.equal(archivePlan.contract, true);
+  assert.deepEqual(archivePlan.journeys, ['B2.04', 'B3.04', 'B4.02', 'B4.03', 'B5.CR-010', 'B6.01']);
+  assert.deepEqual(archivePlan.netnsTests, ['tests/apps-restore.test.ts']);
+
+  const helperPlan = planSelective(['scripts/apps-restore-journey.ts']);
+  assert.equal(helperPlan.mode, 'selective');
+  assert.deepEqual(helperPlan.journeys, ['B5.CR-010', 'B6.01']);
+  assert.deepEqual(helperPlan.netnsTests, ['tests/apps-restore.test.ts']);
+});
+
+test('tests/journey.test.ts runs in the isolated netns tier rather than on the host', () => {
+  const plan = planSelective(['tests/journey.test.ts']);
+  assert.equal(plan.mode, 'selective');
+  assert.deepEqual(plan.netnsTests, ['tests/journey.test.ts']);
   assert.deepEqual(plan.unitTests, []);
 });
 
@@ -123,7 +154,7 @@ test('classification sets are disjoint and reference existing repository files',
   }
 });
 
-test('renaming a shared fixture to a docs path triggers the full suite', async () => {
+test('renaming a shared fixture or README.md to docs triggers the full suite', { skip: !gitAvailable && 'git is unavailable in PATH' }, async () => {
   const repo = await mkdtemp(join(tmpdir(), 'technitium-selective-rename-'));
   try {
     const git = (args: string[]) => {
@@ -135,21 +166,35 @@ test('renaming a shared fixture to a docs path triggers the full suite', async (
     git(['config', 'user.name', 'Test']);
     await mkdir(join(repo, 'tests', 'fixtures'), { recursive: true });
     await writeFile(join(repo, 'tests', 'fixtures', 'setup.json'), '{"version":"1.0.0"}\n');
+    await writeFile(join(repo, 'README.md'), '# package readme\n');
     git(['add', '.']);
     git(['commit', '-m', 'base']);
     await mkdir(join(repo, 'docs'), { recursive: true });
     git(['mv', 'tests/fixtures/setup.json', 'docs/setup.md']);
     git(['commit', '-m', 'rename fixture to docs']);
-    const result = spawnSync(
+    const fixtureResult = spawnSync(
       process.execPath,
       [selectiveScript, '--dry-run', '--base', 'HEAD~1'],
       { cwd: repo, encoding: 'utf8' },
     );
-    assert.equal(result.status, 0, result.stderr);
-    const plan = JSON.parse(result.stdout) as { mode: string; triggers: string[]; files: string[] };
-    assert.equal(plan.mode, 'full');
-    assert.deepEqual(plan.triggers, ['tests/fixtures/setup.json']);
-    assert.deepEqual(plan.files, ['docs/setup.md', 'tests/fixtures/setup.json']);
+    assert.equal(fixtureResult.status, 0, fixtureResult.stderr);
+    const fixturePlan = JSON.parse(fixtureResult.stdout) as { mode: string; triggers: string[]; files: string[] };
+    assert.equal(fixturePlan.mode, 'full');
+    assert.deepEqual(fixturePlan.triggers, ['tests/fixtures/setup.json']);
+    assert.deepEqual(fixturePlan.files, ['docs/setup.md', 'tests/fixtures/setup.json']);
+
+    git(['mv', 'README.md', 'docs/README.md']);
+    git(['commit', '-m', 'move README into docs']);
+    const readmeResult = spawnSync(
+      process.execPath,
+      [selectiveScript, '--dry-run', '--base', 'HEAD~1'],
+      { cwd: repo, encoding: 'utf8' },
+    );
+    assert.equal(readmeResult.status, 0, readmeResult.stderr);
+    const readmePlan = JSON.parse(readmeResult.stdout) as { mode: string; triggers: string[]; files: string[] };
+    assert.equal(readmePlan.mode, 'full');
+    assert.deepEqual(readmePlan.triggers, ['README.md']);
+    assert.deepEqual(readmePlan.files, ['README.md', 'docs/README.md']);
   } finally {
     await rm(repo, { recursive: true, force: true });
   }
