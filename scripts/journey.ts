@@ -84,7 +84,6 @@ interface PackedPackage extends PackMetadata {
   bytes: Buffer; entry: string;
 }
 const packCache = join(root, 'node_modules', '.cache', 'technitium-axi-pack');
-const compileCache = join(root, 'node_modules', '.cache', 'technitium-axi-compile');
 const sha256Of = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 async function captureSource() {
   const digest = createHash('sha256').update(`${process.version}\0`);
@@ -301,8 +300,6 @@ try {
     assert.equal(generated.code, 0, generated.stdout + generated.stderr);
   }
   const { filename, version, integrity, pins: packagePins, sha256, bytes, entry: packEntry } = await packOnce(temporary, installEnvironment);
-  await mkdir(compileCache, { recursive: true });
-  env.NODE_COMPILE_CACHE = compileCache;
   const prefix = await installTo(packEntry, filename, bytes, packagePins, sha256, temporary, installEnvironment);
   const executable = join(prefix, 'node_modules', '.bin', 'technitium-axi');
   const packageRoot = join(prefix, 'node_modules', '@knowttl', 'technitium-axi');
