@@ -181,13 +181,9 @@ async function installOnce(entry: string, filename: string, bytes: Buffer, env: 
   }
   const staging = await mkdtemp(join(packCache, '.install-'));
   try {
-    const cachedTarball = join(entry, filename);
     const stagedTarball = join(staging, filename);
-    const tarball = await lstat(cachedTarball).then(() => cachedTarball, async () => {
-      await writeFile(stagedTarball, bytes);
-      return stagedTarball;
-    });
-    const installed = await run('npm', ['install', '--prefix', staging, '--offline', '--ignore-scripts', '--no-package-lock', tarball],
+    await writeFile(stagedTarball, bytes);
+    const installed = await run('npm', ['install', '--prefix', staging, '--offline', '--ignore-scripts', '--no-package-lock', stagedTarball],
       { cwd: staging, env });
     assert.equal(installed.code, 0, installed.stderr);
     await rm(stagedTarball, { force: true });
