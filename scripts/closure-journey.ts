@@ -116,12 +116,20 @@ export async function closureJourney({ temporary, env, run, executable, packageR
     const task = outcomeTask(operation.id, operation.command, readContracts.find(row => row.id === operation.id));
     outcomes.push(...operation.capabilities.map(capability => ({ capability, operation: operation.id, task })));
   }
-  await Promise.all(helpChecks.map(({ operation, command }) => limit(async () => {
-    const help = await invoke([...operation.command.split(' '), '--help']);
-    assert.equal(help.command, operation.command);
-    assert.deepEqual(help.flags, command.flags);
-    assert.deepEqual(help.arguments, command.arguments);
+  let helpFailed = false;
+  const helpResults = await Promise.allSettled(helpChecks.map(({ operation, command }) => limit(async () => {
+    if (helpFailed) return;
+    try {
+      const help = await invoke([...operation.command.split(' '), '--help']);
+      assert.equal(help.command, operation.command);
+      assert.deepEqual(help.flags, command.flags);
+      assert.deepEqual(help.arguments, command.arguments);
+    } catch (error) {
+      helpFailed = true;
+      throw error;
+    }
   })));
+  for (const result of helpResults) if (result.status === 'rejected') throw result.reason;
   checks.push('native:all-operations-parameters-capabilities-and-public-help');
   const tasks = [...new Set([...outcomes.map(row => row.task), 'B2.05'])];
   const heavyTasks = ['B4.OP-080', 'B3.OP-032', 'B3.02', 'B2.01', 'B2.05', 'B5.03', 'B4.dhcp', 'B5.admin-accounts', 'B3.dnssec', 'B3.OP-022', 'B3.OP-023'];

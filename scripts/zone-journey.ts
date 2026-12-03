@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fakeVendors } from './vendor-fixture.ts';
-import { innerConcurrency } from './limit.ts';
+import { innerConcurrency, runWorkers } from './limit.ts';
 
 interface FixtureRecord { name: string; type: string; ttl: number; rData: Record<string, unknown> }
 interface Permission { username?: string; name?: string; canView: boolean; canModify: boolean; canDelete: boolean }
@@ -17,7 +17,7 @@ interface Zone extends Record<string, unknown> {
 export const zoneTasks = [22, 23, 25, 26, 27, 28, 29, 30, 32, 34].map(id => `B3.OP-${String(id).padStart(3, '0')}`);
 
 // Synthetic vendor worlds based on the reviewed zones handlers, not live observations.
-export async function zoneJourney({ task, directory, env, run, executable, vendors, config, token, configure, success, failure, execute }: WriteContext) {
+export async function zoneJourney({ task, directory, env, run, executable, vendors, config, token, secret, configure, success, failure, execute }: WriteContext) {
   const id = task.slice(3);
   await configure([id]);
   const record = (name: string, type: string, rData: Record<string, unknown>, ttl = 300): FixtureRecord => ({ name, type, ttl, rData });
@@ -375,7 +375,8 @@ export async function zoneJourney({ task, directory, env, run, executable, vendo
     const caseItems = cases.flatMap(([field, inputValue, responseValue, names = identifiers]) =>
       names.map(([before, after]) => ({ field, inputValue, responseValue, before, after })));
     const workers = Math.min(innerConcurrency(), caseItems.length);
-    await Promise.all(Array.from({ length: workers }, async (_, worker) => {
+    const canaries = [token, ...(secret ? [secret] : [])];
+    await runWorkers(workers, async (worker, aborted) => {
       const workerDir = join(directory, `op032-worker-${worker}`);
       const workerStateDir = join(workerDir, 'state');
       await mkdir(workerStateDir, { recursive: true, mode: 0o700 });
@@ -389,13 +390,13 @@ export async function zoneJourney({ task, directory, env, run, executable, vendo
           writes: { allowWrites: true, operations: ['OP-032'] },
         } } }), { mode: 0o600 });
         let seq = 0;
-        const workerEnv = { ...env, XDG_STATE_HOME: workerStateDir, LOCALAPPDATA: workerStateDir, WRITE_TOKEN: token };
+        const workerEnv = { ...env, XDG_STATE_HOME: workerStateDir, LOCALAPPDATA: workerStateDir, WRITE_TOKEN: token, ...(secret ? { OPERATION_SECRET: secret } : {}) };
         const workerInvoke = async (input: WriteInput, flags: string[] = []) => {
           const file = join(workerDir, `input-${seq++}.json`);
           await writeFile(file, JSON.stringify(input), { mode: 0o600 });
           const result = await run(executable, ['zone', 'options', 'set', '--input-file', file, '--config', workerConfig, '--json', ...flags], { env: workerEnv });
           assert.equal(result.stderr, '', result.stderr);
-          assert.ok(!result.stdout.includes(token), result.stdout);
+          for (const canary of canaries) for (const form of [canary, encodeURIComponent(canary), JSON.stringify(canary).slice(1, -1), Buffer.from(canary).toString('base64')]) assert.ok(!result.stdout.includes(form), result.stdout);
           return { ...result, value: JSON.parse(result.stdout) };
         };
         const workerSuccess = async (input: WriteInput, flags: string[] = []) => {
@@ -410,6 +411,7 @@ export async function zoneJourney({ task, directory, env, run, executable, vendo
           return result.value;
         };
         for (let i = worker; i < caseItems.length; i += workers) {
+          if (aborted()) break;
           const { field, inputValue, responseValue, before, after } = caseItems[i]!;
           let writes = 0;
           let observed = before;
@@ -452,7 +454,7 @@ export async function zoneJourney({ task, directory, env, run, executable, vendo
         vendors.traces.push(...workerVendors.traces);
         await workerVendors.close();
       }
-    }));
+    });
     const before = ['KEY/A.', 'key/b', 'KEY?A', 'key#b', 'key%61', 'key@b', 'key:a', 'key\\b', 'bücher'];
     const after = ['key/a', 'key/b', 'key?a', 'key#b', 'key%61', 'key@b', 'key:a', 'key\\b', 'bücher'];
     let state = after;

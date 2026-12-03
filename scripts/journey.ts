@@ -289,11 +289,19 @@ try {
     assert.deepEqual(contract, JSON.parse(await readFile(join(packageRoot, 'command-inventory.json'), 'utf8')));
     assert.deepEqual(contract.commands.map((command: { command: string }) => command.command), setup.response.commands);
     const discoveryLimit = limiter(innerConcurrency());
-    await Promise.all(contract.commands.map((command: { command: string }) => discoveryLimit(async () => {
-      const result = await invoke([command.command, '--help']);
-      assert.equal(result.code, 0, result.stderr);
-      assert.equal((decode(result.stdout) as unknown as DiscoveryOutput).command, command.command);
+    let discoveryFailed = false;
+    const discoveryResults = await Promise.allSettled(contract.commands.map((command: { command: string }) => discoveryLimit(async () => {
+      if (discoveryFailed) return;
+      try {
+        const result = await invoke([command.command, '--help']);
+        assert.equal(result.code, 0, result.stderr);
+        assert.equal((decode(result.stdout) as unknown as DiscoveryOutput).command, command.command);
+      } catch (error) {
+        discoveryFailed = true;
+        throw error;
+      }
     })));
+    for (const result of discoveryResults) if (result.status === 'rejected') throw result.reason;
     checks.push('native:inventory-discovery');
     for (const argv of [['--bogus'], ['schema', '--bogus'], ['bogus'], ['schema', 'extra'], ['--token=inline-canary']]) {
       const result = await invoke(argv);

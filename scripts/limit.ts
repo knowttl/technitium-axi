@@ -51,3 +51,17 @@ export function innerConcurrency(defaultCap = 4): number {
   const raw = Number(process.env.TECHNITIUM_AXI_INNER_CONCURRENCY);
   return Number.isInteger(raw) && raw >= 1 ? Math.min(raw, cap) : cap;
 }
+
+export async function runWorkers(count: number, work: (worker: number, aborted: () => boolean) => Promise<void>): Promise<void> {
+  let failed = false;
+  const settled = await Promise.allSettled(Array.from({ length: count }, async (_, worker) => {
+    try {
+      await work(worker, () => failed);
+    } catch (error) {
+      failed = true;
+      throw error;
+    }
+  }));
+  const rejection = settled.find((result): result is PromiseRejectedResult => result.status === 'rejected');
+  if (rejection) throw rejection.reason;
+}

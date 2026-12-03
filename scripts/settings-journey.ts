@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import matrix from '../tests/fixtures/configuration-matrix.json' with { type: 'json' };
 import { archive } from './read-journey.ts';
 import { fakeVendors } from './vendor-fixture.ts';
-import { innerConcurrency } from './limit.ts';
+import { innerConcurrency, runWorkers } from './limit.ts';
 
 interface Settings extends Record<string, unknown> {
   proxy: Record<string, unknown> | null; tsigKeys: { keyName: string; sharedSecret: string; algorithmName: string }[];
@@ -18,6 +18,7 @@ export const settingsTasks = ['B4.01', 'B4.02', 'B4.03', 'B4.OP-080', 'B4.OP-082
 const hash = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
 
 export async function settingsJourney({ task, directory, env, run, executable, vendors, token, secret, configure, success, failure, execute }: SecretWriteContext) {
+  const stateRoots = [env.XDG_STATE_HOME];
   if (['B4.01', 'B4.OP-080', 'B4.03'].includes(task)) {
     await configure(['OP-080']);
     const inventory = JSON.parse((await run(executable, ['inventory', '--json'], { env })).stdout);
@@ -84,9 +85,10 @@ export async function settingsJourney({ task, directory, env, run, executable, v
       const pairs = matrix.settings.flatMap(row => row.encoding.map(encoding => ({ row, encoding })));
       const workers = Math.min(innerConcurrency(), pairs.length);
       const resolveValue = (value: unknown): unknown => (value as { env?: string })?.env ? (value as { env: string }).env === 'OLD_SECRET' ? 'SYNTHETIC-old-secret' : secret : Array.isArray(value) ? value.map(item => item?.sharedSecret?.env ? { ...item, sharedSecret: secret } : item) : value;
-      await Promise.all(Array.from({ length: workers }, async (_, worker) => {
+      await runWorkers(workers, async (worker, aborted) => {
         const workerDir = join(directory, `settings-matrix-${worker}`);
         const workerStateDir = join(workerDir, 'state');
+        stateRoots.push(workerStateDir);
         await mkdir(workerStateDir, { recursive: true, mode: 0o700 });
         const workerVendors = await fakeVendors(workerDir);
         try {
@@ -141,6 +143,7 @@ export async function settingsJourney({ task, directory, env, run, executable, v
             return JSON.parse(result.stdout);
           };
           for (let i = worker; i < pairs.length; i += workers) {
+            if (aborted()) break;
             const { row, encoding } = pairs[i]!;
             workerState = initial();
             setWorkerField(row.parameter, resolveValue(row.seed));
@@ -164,7 +167,7 @@ export async function settingsJourney({ task, directory, env, run, executable, v
           vendors.traces.push(...workerVendors.traces);
           await workerVendors.close();
         }
-      }));
+      });
     }
     state = initial();
     state.tsigKeys = [];
@@ -510,9 +513,11 @@ export async function settingsJourney({ task, directory, env, run, executable, v
     await failure('REPLAY_DENIED', command!, input, ['--execute', '--confirm', preview.preview.digest]);
     assert.equal(calls, 2);
   }
-  const journal = join(env.XDG_STATE_HOME, 'technitium-axi', 'writes.log.d');
-  for (const name of await readdir(journal)) {
-    const text = await readFile(join(journal, name), 'utf8');
-    for (const value of [token, secret, encodeURIComponent(secret!), Buffer.from(secret).toString('base64')]) assert.ok(!text.includes(value!));
+  for (const stateRoot of stateRoots) {
+    const journal = join(stateRoot, 'technitium-axi', 'writes.log.d');
+    for (const name of await readdir(journal)) {
+      const text = await readFile(join(journal, name), 'utf8');
+      for (const value of [token, secret, encodeURIComponent(secret!), Buffer.from(secret).toString('base64')]) assert.ok(!text.includes(value!));
+    }
   }
 }

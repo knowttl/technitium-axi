@@ -17,7 +17,7 @@ import { clusterJourney, clusterTasks } from './cluster-journey.ts';
 import { readJourney } from './read-journey.ts';
 import { ssoLdapJourney, ssoLdapTasks } from './sso-ldap-journey.ts';
 import { fakeVendors } from './vendor-fixture.ts';
-import { innerConcurrency } from './limit.ts';
+import { innerConcurrency, runWorkers } from './limit.ts';
 
 interface FixtureRecord { name: string; type: string; ttl: number; rData: Record<string, unknown> }
 interface RecordRow {
@@ -468,13 +468,13 @@ export async function writeJourney({ task, temporary, env, run, executable, vend
       for (const canary of [token, secret, pemBytes, encodeURIComponent(secret), Buffer.from(secret).toString('base64')]) assert.ok(!contents.includes(canary));
     }
   }
-  if (zoneTasks.includes(task)) await zoneJourney({ task, directory, env, run, executable, vendors, config, token, configure, success, failure, execute });
+  if (zoneTasks.includes(task)) await zoneJourney({ task, directory, env, run, executable, vendors, config, token, secret, configure, success, failure, execute });
   if (['B3.02', 'B3.OP-049', 'B3.OP-051', 'B3.OP-052'].includes(task)) {
     await configure(['OP-049', 'OP-051', 'OP-052']);
     const numericTypes: Record<string, string> = { A: '1', SOA: '6', TXT: '16', DNAME: '39', ANAME: '65280', FWD: '65281', APP: '65282' };
     const rows = matrix.rows.flatMap(row => numericTypes[row.type] ? [row, { ...row, inputType: numericTypes[row.type] }] : [row]);
     const workers = Math.min(innerConcurrency(), rows.length);
-    await Promise.all(Array.from({ length: workers }, async (_, worker) => {
+    await runWorkers(workers, async (worker, aborted) => {
       const workerDir = join(directory, `records-worker-${worker}`);
       const workerStateDir = join(workerDir, 'state');
       await mkdir(workerStateDir, { recursive: true, mode: 0o700 });
@@ -512,6 +512,7 @@ export async function writeJourney({ task, temporary, env, run, executable, vend
           return await workerSuccess(command, input, ['--execute', '--confirm', preview.preview.digest]);
         };
         for (let i = worker; i < rows.length; i += workers) {
+          if (aborted()) break;
           const row = rows[i]!;
           let records: FixtureRecord[] = [];
           let related: FixtureRecord[] = [];
@@ -599,7 +600,7 @@ export async function writeJourney({ task, temporary, env, run, executable, vend
         vendors.traces.push(...workerVendors.traces);
         await workerVendors.close();
       }
-    }));
+    });
     const original = { name: 'alias.example.test', type: 'CNAME', ttl: 60, rData: { cname: 'target.test' } };
     let remaining = [original];
     vendors.responders.set('/api/zones/records/update', (_incoming, bytes) => {
