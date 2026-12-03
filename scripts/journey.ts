@@ -171,21 +171,24 @@ async function packOnce(temporary: string, env: NodeJS.ProcessEnv): Promise<Pack
   }
 }
 const installManifestName = '.install-manifest.json';
-async function treeDigest(rootDir: string): Promise<string> {
+async function treeDigest(rootDir: string): Promise<string | undefined> {
   const entries: string[] = [];
+  let unsupported = false;
   const walk = async (relative: string): Promise<void> => {
     const names = (await readdir(join(rootDir, relative))).sort();
     await Promise.all(names.map(async name => {
-      if (!relative && name === installManifestName) return;
+      if (unsupported || (!relative && name === installManifestName)) return;
       const path = relative ? join(relative, name) : name;
       const full = join(rootDir, path);
       const status = await lstat(full);
       if (status.isSymbolicLink()) entries.push(`link\0${path}\0${await readlink(full)}`);
       else if (status.isDirectory()) await walk(path);
-      else entries.push(`file\0${path}\0${status.mode & 0o7777}\0${sha256Of(await readFile(full))}`);
+      else if (status.isFile()) entries.push(`file\0${path}\0${status.mode & 0o7777}\0${sha256Of(await readFile(full))}`);
+      else unsupported = true;
     }));
   };
   await walk('');
+  if (unsupported) return undefined;
   entries.sort();
   const digest = createHash('sha256');
   for (const entry of entries) digest.update(`${entry}\n`);
@@ -196,27 +199,29 @@ async function verifyPackagePins(prefix: string, pins: Record<string, string>): 
   const packageRoot = join(prefix, 'node_modules', '@knowttl', 'technitium-axi');
   try {
     if (await realpath(binary) !== join(packageRoot, 'bin', 'technitium-axi.js')) return false;
-    const pinned = await Promise.all(Object.entries(pins).map(async ([file, expected]) =>
-      sha256Of(await readFile(join(packageRoot, file))) === expected));
+    const pinned = await Promise.all(Object.entries(pins).map(async ([file, expected]) => {
+      const full = join(packageRoot, file);
+      const status = await lstat(full);
+      return status.isFile() && sha256Of(await readFile(full)) === expected;
+    }));
     return pinned.every(Boolean);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT' || code === 'ENOTDIR') return false;
-    throw error;
+  } catch {
+    return false;
   }
 }
 async function verifyInstalled(prefix: string, pins: Record<string, string>, tarballSha256: string): Promise<boolean> {
   try {
-    const manifest = JSON.parse(await readFile(join(prefix, installManifestName), 'utf8')) as {
-      tarballSha256?: string; treeDigest?: string;
-    };
+    const manifestPath = join(prefix, installManifestName);
+    if (!(await lstat(manifestPath)).isFile()) return false;
+    const parsed: unknown = JSON.parse(await readFile(manifestPath, 'utf8'));
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return false;
+    const manifest = parsed as { tarballSha256?: unknown; treeDigest?: unknown };
     if (manifest.tarballSha256 !== tarballSha256 || typeof manifest.treeDigest !== 'string') return false;
     if (!await verifyPackagePins(prefix, pins)) return false;
-    return await treeDigest(prefix) === manifest.treeDigest;
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT' || code === 'ENOTDIR' || error instanceof SyntaxError) return false;
-    throw error;
+    const digest = await treeDigest(prefix);
+    return digest !== undefined && digest === manifest.treeDigest;
+  } catch {
+    return false;
   }
 }
 async function installOnce(entry: string, filename: string, bytes: Buffer, pins: Record<string, string>, tarballSha256: string, env: NodeJS.ProcessEnv): Promise<string> {
@@ -231,7 +236,9 @@ async function installOnce(entry: string, filename: string, bytes: Buffer, pins:
     assert.equal(installed.code, 0, installed.stderr);
     await rm(stagedTarball, { force: true });
     assert.ok(await verifyPackagePins(staging, pins), 'Staged journey install failed package pin verification');
-    await writeFile(join(staging, installManifestName), JSON.stringify({ tarballSha256, treeDigest: await treeDigest(staging) }));
+    const digest = await treeDigest(staging);
+    assert.ok(digest, 'Staged journey install contained unsupported file types');
+    await writeFile(join(staging, installManifestName), JSON.stringify({ tarballSha256, treeDigest: digest }));
     if (!await renamePacked(staging, destination) && !await verifyInstalled(destination, pins, tarballSha256)) {
       await rm(destination, { recursive: true, force: true });
       if (!await renamePacked(staging, destination)) assert.ok(await verifyInstalled(destination, pins, tarballSha256));
@@ -251,7 +258,8 @@ async function installTo(entry: string, filename: string, bytes: Buffer, pins: R
       return prefix;
     }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    if (cancellation.signal.aborted) throw error;
+    // Fall back to a fresh offline install whenever the shared cache cannot be read or copied cleanly.
   }
   await rm(prefix, { recursive: true, force: true });
   const tarball = join(temporary, filename);
