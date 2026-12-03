@@ -2,7 +2,6 @@ import { readFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { Ajv } from 'ajv';
 import { PrivateFiles } from './private-file.js';
 import { invalid, ToolError } from './errors.js';
 
@@ -75,15 +74,93 @@ export function readOnly(): boolean {
   return invalid('TECHNITIUM_AXI_READ_ONLY must be a boolean');
 }
 
-async function validator() {
-  const schema = JSON.parse(await readFile(new URL('../axi-credential.schema.json', import.meta.url), 'utf8'));
-  const ajv = new Ajv({ strict: true });
-  ajv.addKeyword({ keyword: 'x-secret', schemaType: 'boolean' });
-  return { profile: ajv.compile<Profile>(schema), config: ajv.compile<Config>({
-    type: 'object', additionalProperties: false, required: ['version', 'profiles'],
-    properties: { version: { const: 1 }, defaultProfile: { type: 'string', pattern: profileName },
-      profiles: { type: 'object', propertyNames: { pattern: profileName }, additionalProperties: schema } },
-  }) };
+interface CredentialSchema {
+  properties: {
+    origin: { pattern: string };
+    auth: { const: string };
+    tokenKind: { enum: string[] };
+    tlsServerName: { pattern: string };
+    writes: { properties: { operations: { items: { enum: string[] } } } };
+  };
+  definitions: {
+    secretRef: {
+      oneOf: [
+        { properties: { env: { pattern: string } } },
+        { properties: { file: { pattern: string } } },
+        { properties: { stored: { const: true } } },
+      ];
+    };
+  };
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+let cachedValidator: Promise<{ profile: (value: unknown) => value is Profile; config: (value: unknown) => value is Config }> | undefined;
+
+function validator() {
+  return (cachedValidator ??= (async () => {
+    const schema = JSON.parse(await readFile(new URL('../axi-credential.schema.json', import.meta.url), 'utf8')) as CredentialSchema;
+    const originRe = new RegExp(schema.properties.origin.pattern);
+    const authConst = schema.properties.auth.const;
+    const tokenKinds = new Set(schema.properties.tokenKind.enum);
+    const tlsServerNameRe = new RegExp(schema.properties.tlsServerName.pattern);
+    const allowedOperations = new Set(schema.properties.writes.properties.operations.items.enum);
+    const profileKeys = new Set(Object.keys(schema.properties));
+    const configKeys = new Set(['version', 'defaultProfile', 'profiles']);
+    const envRe = new RegExp(schema.definitions.secretRef.oneOf[0].properties.env.pattern);
+    const fileRe = new RegExp(schema.definitions.secretRef.oneOf[1].properties.file.pattern);
+    const profileNameRe = new RegExp(profileName);
+
+    const secretRef = (value: unknown): boolean => {
+      if (!isRecord(value)) return false;
+      const keys = Object.keys(value);
+      if (keys.length !== 1) return false;
+      const key = keys[0];
+      if (key === 'env') return typeof value.env === 'string' && envRe.test(value.env);
+      if (key === 'file') return typeof value.file === 'string' && fileRe.test(value.file);
+      if (key === 'stored') return value.stored === true;
+      return false;
+    };
+
+    const profile = (value: unknown): value is Profile => {
+      if (!isRecord(value)) return false;
+      for (const key of Object.keys(value)) if (!profileKeys.has(key)) return false;
+      if (typeof value.origin !== 'string' || !originRe.test(value.origin)) return false;
+      if (value.auth !== authConst) return false;
+      if (typeof value.tokenKind !== 'string' || !tokenKinds.has(value.tokenKind)) return false;
+      if (Object.hasOwn(value, 'token') && !secretRef(value.token)) return false;
+      if (Object.hasOwn(value, 'username') && (typeof value.username !== 'string' || value.username.length < 1)) return false;
+      if (Object.hasOwn(value, 'caFile') && (typeof value.caFile !== 'string' || value.caFile.length < 1)) return false;
+      if (Object.hasOwn(value, 'tlsServerName') && (typeof value.tlsServerName !== 'string' || !tlsServerNameRe.test(value.tlsServerName))) return false;
+      if (Object.hasOwn(value, 'writes')) {
+        if (!isRecord(value.writes)) return false;
+        const keys = Object.keys(value.writes);
+        if (keys.length !== 2 || !Object.hasOwn(value.writes, 'allowWrites') || !Object.hasOwn(value.writes, 'operations')) return false;
+        if (typeof value.writes.allowWrites !== 'boolean' || !Array.isArray(value.writes.operations)) return false;
+        const seen = new Set<string>();
+        for (const operation of value.writes.operations) {
+          if (typeof operation !== 'string' || !allowedOperations.has(operation) || seen.has(operation)) return false;
+          seen.add(operation);
+        }
+      }
+      return true;
+    };
+
+    const config = (value: unknown): value is Config => {
+      if (!isRecord(value)) return false;
+      for (const key of Object.keys(value)) if (!configKeys.has(key)) return false;
+      if (value.version !== 1) return false;
+      if (Object.hasOwn(value, 'defaultProfile') && (typeof value.defaultProfile !== 'string' || !profileNameRe.test(value.defaultProfile))) return false;
+      if (!isRecord(value.profiles)) return false;
+      for (const [name, entry] of Object.entries(value.profiles)) {
+        if (!profileNameRe.test(name) || !profile(entry)) return false;
+      }
+      return true;
+    };
+
+    return { profile, config };
+  })());
 }
 
 export async function loadConfig(path: string, explicit = false): Promise<Config> {

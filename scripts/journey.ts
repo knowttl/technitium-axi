@@ -3,7 +3,7 @@ import type { ChildProcess } from 'node:child_process';
 import type { RunOptions, RunResult, DiscoveryOutput } from './journey-types.ts';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmod, lstat, mkdtemp, mkdir, readdir, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, cp, lstat, mkdtemp, mkdir, readdir, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { homedir, loadavg, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +14,7 @@ import { credentialJourney, credentialTasks } from './credential-journey.ts';
 import { readJourney, readTasks, monitorTasks } from './read-journey.ts';
 import { writeJourney, writeTasks } from './write-journey.ts';
 import { closureJourney } from './closure-journey.ts';
+import { innerConcurrency, limiter } from './limit.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const args = process.argv.slice(2);
@@ -80,7 +81,7 @@ interface PackMetadata {
   filename: string; version: string; integrity: string; pins: Record<string, string>; sha256: string;
 }
 interface PackedPackage extends PackMetadata {
-  bytes: Buffer;
+  bytes: Buffer; entry: string;
 }
 const packCache = join(root, 'node_modules', '.cache', 'technitium-axi-pack');
 const sha256Of = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
@@ -109,7 +110,7 @@ async function readPacked(entry: string): Promise<PackedPackage | undefined> {
     const metadata = JSON.parse(await readFile(join(entry, 'pack.json'), 'utf8')) as PackMetadata;
     const bytes = await readFile(join(entry, metadata.filename));
     assert.equal(sha256Of(bytes), metadata.sha256, `Cached package changed; remove ${packCache}`);
-    return { ...metadata, bytes };
+    return { ...metadata, bytes, entry };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw error;
@@ -163,7 +164,34 @@ async function packOnce(temporary: string, env: NodeJS.ProcessEnv): Promise<Pack
     for (const name of await readdir(packCache)) {
       if (name !== digest && !name.startsWith('.')) await rm(join(packCache, name), { recursive: true, force: true });
     }
-    return { ...metadata, bytes };
+    return { ...metadata, bytes, entry };
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
+}
+async function installOnce(entry: string, filename: string, bytes: Buffer, env: NodeJS.ProcessEnv): Promise<string> {
+  const destination = join(entry, 'installed');
+  const binary = join(destination, 'node_modules', '.bin', 'technitium-axi');
+  try {
+    await lstat(binary);
+    return destination;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  const staging = await mkdtemp(join(packCache, '.install-'));
+  try {
+    const cachedTarball = join(entry, filename);
+    const stagedTarball = join(staging, filename);
+    const tarball = await lstat(cachedTarball).then(() => cachedTarball, async () => {
+      await writeFile(stagedTarball, bytes);
+      return stagedTarball;
+    });
+    const installed = await run('npm', ['install', '--prefix', staging, '--offline', '--ignore-scripts', '--no-package-lock', tarball],
+      { cwd: staging, env });
+    assert.equal(installed.code, 0, installed.stderr);
+    await rm(stagedTarball, { force: true });
+    if (!await renamePacked(staging, destination)) await lstat(binary);
+    return destination;
   } finally {
     await rm(staging, { recursive: true, force: true });
   }
@@ -198,13 +226,13 @@ try {
     const generated = await run('npm', ['run', 'check:generated'], { env: installEnvironment });
     assert.equal(generated.code, 0, generated.stdout + generated.stderr);
   }
-  const { filename, version, integrity, pins: packagePins, sha256, bytes } = await packOnce(temporary, installEnvironment);
-  const tarball = join(temporary, filename);
-  await writeFile(tarball, bytes);
-  const prefix = join(temporary, 'installed');
-  const installed = await run('npm', ['install', '--prefix', prefix, '--offline', '--ignore-scripts', '--no-package-lock', tarball],
-    { cwd: temporary, env: installEnvironment });
-  assert.equal(installed.code, 0, installed.stderr);
+  const { filename, version, integrity, pins: packagePins, sha256, bytes, entry: packEntry } = await packOnce(temporary, installEnvironment);
+  const compileCache = join(packEntry, 'compile-cache');
+  await mkdir(compileCache, { recursive: true });
+  env.NODE_COMPILE_CACHE = compileCache;
+  const cachedPrefix = await installOnce(packEntry, filename, bytes, installEnvironment);
+  const prefix = closureTask ? join(temporary, 'installed') : cachedPrefix;
+  if (closureTask) await cp(cachedPrefix, prefix, { recursive: true, verbatimSymlinks: true });
   const executable = join(prefix, 'node_modules', '.bin', 'technitium-axi');
   const packageRoot = join(prefix, 'node_modules', '@knowttl', 'technitium-axi');
   assert.equal(await realpath(executable), join(packageRoot, 'bin', 'technitium-axi.js'));
@@ -260,11 +288,12 @@ try {
     const contract = JSON.parse(inventory.stdout);
     assert.deepEqual(contract, JSON.parse(await readFile(join(packageRoot, 'command-inventory.json'), 'utf8')));
     assert.deepEqual(contract.commands.map((command: { command: string }) => command.command), setup.response.commands);
-    for (const command of contract.commands) {
+    const discoveryLimit = limiter(innerConcurrency());
+    await Promise.all(contract.commands.map((command: { command: string }) => discoveryLimit(async () => {
       const result = await invoke([command.command, '--help']);
       assert.equal(result.code, 0, result.stderr);
       assert.equal((decode(result.stdout) as unknown as DiscoveryOutput).command, command.command);
-    }
+    })));
     checks.push('native:inventory-discovery');
     for (const argv of [['--bogus'], ['schema', '--bogus'], ['bogus'], ['schema', 'extra'], ['--token=inline-canary']]) {
       const result = await invoke(argv);

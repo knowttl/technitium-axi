@@ -1,7 +1,9 @@
 import type { WriteContext, WriteInput } from './journey-types.ts';
 import assert from 'node:assert/strict';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fakeVendors } from './vendor-fixture.ts';
+import { innerConcurrency } from './limit.ts';
 
 interface FixtureRecord { name: string; type: string; ttl: number; rData: Record<string, unknown> }
 interface Permission { username?: string; name?: string; canView: boolean; canModify: boolean; canDelete: boolean }
@@ -370,44 +372,87 @@ export async function zoneJourney({ task, directory, env, run, executable, vendo
       ['updateSecurityPolicies', name => `key|${name}|A`, name => [{ tsigKeyName: 'key', domain: name, allowedTypes: ['A'] }],
         [['key/a.1', 'key/b.1'], ['key/b.1', 'key/a.1'], ['127.1', '127.0.0.1'], ['127.0.0.1', '127.1']]],
     ];
-    for (const [field, inputValue, responseValue, names = identifiers] of cases) for (const [before, after] of names) {
-      let writes = 0;
-      let observed = before;
-      let drop = false;
-      vendors.responders.set('/api/zones/options/get', () => ok({ [field]: responseValue!(observed!) }));
-      vendors.responders.set('/api/zones/options/set', (incoming, bytes) => {
-        assert.deepEqual(parameters(bytes), { zone, [field]: String(inputValue!(after!)) });
-        writes++;
-        if (drop) { incoming.socket.destroy(); return {}; }
-        return ok();
-      });
-      for (const baseline of [inputValue!(before!), responseValue!(before!)]) {
-        const input = { parameters: { zone, [field]: inputValue!(after!) }, baseline: { [field]: baseline } };
-        const preview = await success(command, input);
-        observed = after;
-        await failure('CONFLICT', command, input, ['--execute', '--confirm', preview.preview.digest]);
-        assert.equal(writes, 0, 'Distinct identifiers cannot bypass a stale baseline');
-        observed = before;
+    const caseItems = cases.flatMap(([field, inputValue, responseValue, names = identifiers]) =>
+      names.map(([before, after]) => ({ field, inputValue, responseValue, before, after })));
+    const workers = Math.min(innerConcurrency(), caseItems.length);
+    await Promise.all(Array.from({ length: workers }, async (_, worker) => {
+      const workerDir = join(directory, `op032-worker-${worker}`);
+      const workerStateDir = join(workerDir, 'state');
+      await mkdir(workerStateDir, { recursive: true, mode: 0o700 });
+      const workerVendors = await fakeVendors(workerDir);
+      try {
+        workerVendors.tokens.set('alpha', token);
+        const workerConfig = join(workerDir, 'config.json');
+        await writeFile(workerConfig, JSON.stringify({ version: 1, profiles: { alpha: {
+          origin: workerVendors.origins[0], auth: 'token', tokenKind: 'api', username: 'planner',
+          token: { env: 'WRITE_TOKEN' }, caFile: workerVendors.caFile, tlsServerName: 'localhost',
+          writes: { allowWrites: true, operations: ['OP-032'] },
+        } } }), { mode: 0o600 });
+        let seq = 0;
+        const workerEnv = { ...env, XDG_STATE_HOME: workerStateDir, LOCALAPPDATA: workerStateDir, WRITE_TOKEN: token };
+        const workerInvoke = async (input: WriteInput, flags: string[] = []) => {
+          const file = join(workerDir, `input-${seq++}.json`);
+          await writeFile(file, JSON.stringify(input), { mode: 0o600 });
+          const result = await run(executable, ['zone', 'options', 'set', '--input-file', file, '--config', workerConfig, '--json', ...flags], { env: workerEnv });
+          assert.equal(result.stderr, '', result.stderr);
+          assert.ok(!result.stdout.includes(token), result.stdout);
+          return { ...result, value: JSON.parse(result.stdout) };
+        };
+        const workerSuccess = async (input: WriteInput, flags: string[] = []) => {
+          const result = await workerInvoke(input, flags);
+          assert.equal(result.code, 0, result.stdout);
+          return result.value;
+        };
+        const workerFailure = async (code: string, input: WriteInput, flags: string[] = []) => {
+          const result = await workerInvoke(input, flags);
+          assert.notEqual(result.code, 0, result.stdout);
+          assert.equal(result.value.error.code, code, result.stdout);
+          return result.value;
+        };
+        for (let i = worker; i < caseItems.length; i += workers) {
+          const { field, inputValue, responseValue, before, after } = caseItems[i]!;
+          let writes = 0;
+          let observed = before;
+          let drop = false;
+          workerVendors.responders.set('/api/zones/options/get', () => ok({ [field]: responseValue(observed) }));
+          workerVendors.responders.set('/api/zones/options/set', (incoming, bytes) => {
+            assert.deepEqual(parameters(bytes), { zone, [field]: String(inputValue(after)) });
+            writes++;
+            if (drop) { incoming.socket.destroy(); return {}; }
+            return ok();
+          });
+          for (const baseline of [inputValue(before), responseValue(before)]) {
+            const input = { parameters: { zone, [field]: inputValue(after) }, baseline: { [field]: baseline } };
+            const preview = await workerSuccess(input);
+            observed = after;
+            await workerFailure('CONFLICT', input, ['--execute', '--confirm', preview.preview.digest]);
+            assert.equal(writes, 0, 'Distinct identifiers cannot bypass a stale baseline');
+            observed = before;
+          }
+          const input = { parameters: { zone, [field]: inputValue(after) }, baseline: { [field]: responseValue(before) } };
+          const preview = await workerSuccess(input);
+          const unknown = await workerFailure('OUTCOME_UNKNOWN', input, ['--execute', '--confirm', preview.preview.digest]);
+          const auditId = unknown.error.message.match(/audit ID ([a-f0-9-]+)/)![1];
+          await workerFailure('OUTCOME_UNKNOWN', input, ['--confirm', preview.preview.digest, '--reconcile', auditId!]);
+          observed = after;
+          const reconciled = await workerSuccess(input, ['--confirm', preview.preview.digest, '--reconcile', auditId!]);
+          assert.equal(reconciled.status, 'reconciled');
+          assert.equal(writes, 1);
+          observed = before;
+          drop = true;
+          const droppedPreview = await workerSuccess(input);
+          const dropped = await workerFailure('OUTCOME_UNKNOWN', input, ['--execute', '--confirm', droppedPreview.preview.digest]);
+          const droppedAuditId = dropped.error.message.match(/audit ID ([a-f0-9-]+)/)![1];
+          await workerFailure('OUTCOME_UNKNOWN', input, ['--confirm', droppedPreview.preview.digest, '--reconcile', droppedAuditId!]);
+          observed = after;
+          await workerSuccess(input, ['--confirm', droppedPreview.preview.digest, '--reconcile', droppedAuditId!]);
+          assert.equal(writes, 2, 'Reconciliation never dispatches another setter');
+        }
+      } finally {
+        vendors.traces.push(...workerVendors.traces);
+        await workerVendors.close();
       }
-      const input = { parameters: { zone, [field]: inputValue!(after!) }, baseline: { [field]: responseValue!(before!) } };
-      const preview = await success(command, input);
-      const unknown = await failure('OUTCOME_UNKNOWN', command, input, ['--execute', '--confirm', preview.preview.digest]);
-      const auditId = unknown.error.message.match(/audit ID ([a-f0-9-]+)/)![1];
-      await failure('OUTCOME_UNKNOWN', command, input, ['--confirm', preview.preview.digest, '--reconcile', auditId!]);
-      observed = after;
-      const reconciled = await success(command, input, ['--confirm', preview.preview.digest, '--reconcile', auditId!]);
-      assert.equal(reconciled.status, 'reconciled');
-      assert.equal(writes, 1);
-      observed = before;
-      drop = true;
-      const droppedPreview = await success(command, input);
-      const dropped = await failure('OUTCOME_UNKNOWN', command, input, ['--execute', '--confirm', droppedPreview.preview.digest]);
-      const droppedAuditId = dropped.error.message.match(/audit ID ([a-f0-9-]+)/)![1];
-      await failure('OUTCOME_UNKNOWN', command, input, ['--confirm', droppedPreview.preview.digest, '--reconcile', droppedAuditId!]);
-      observed = after;
-      await success(command, input, ['--confirm', droppedPreview.preview.digest, '--reconcile', droppedAuditId!]);
-      assert.equal(writes, 2, 'Reconciliation never dispatches another setter');
-    }
+    }));
     const before = ['KEY/A.', 'key/b', 'KEY?A', 'key#b', 'key%61', 'key@b', 'key:a', 'key\\b', 'bücher'];
     const after = ['key/a', 'key/b', 'key?a', 'key#b', 'key%61', 'key@b', 'key:a', 'key\\b', 'bücher'];
     let state = after;

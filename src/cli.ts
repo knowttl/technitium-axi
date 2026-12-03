@@ -2,16 +2,10 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
-import { encode } from '@toon-format/toon';
 import { commands, inventory } from './catalogue.js';
-import { acquisitionKey, configPath, loadConfig, selectProfile } from './credentials.js';
 import { ToolError } from './errors.js';
-import { PrivateFiles } from './private-file.js';
-import { Redactor, saveResult, vendorRead } from './vendor.js';
 import { readContracts } from './read-contracts.js';
-import { readInputs, readOperation } from './reads.js';
 import { writeContracts } from './write-contracts.js';
-import { writeInput, writeOperation } from './writes.js';
 
 const help = {
   description: 'Manage Technitium DNS Server through one selected credential profile', commands,
@@ -20,9 +14,12 @@ const help = {
 };
 
 export async function main(args: string[]): Promise<void> {
-  const redactor = new Redactor();
+  let redactor: { add: (value: string) => void; text: (value: string) => string } | undefined;
   const json = args.includes('--json');
-  const print = (value: unknown): void => { console.log(redactor.text(json ? JSON.stringify(value) : encode(value))); };
+  const print = async (value: unknown): Promise<void> => {
+    const text = json ? JSON.stringify(value) : (await import('@toon-format/toon')).encode(value);
+    console.log(redactor ? redactor.text(text) : text);
+  };
   try {
     const options: { config?: string; profile?: string; resultFile?: string; inputFile?: string } = {};
     const readOptions: Record<string, string> = {};
@@ -58,58 +55,68 @@ export async function main(args: string[]): Promise<void> {
       return;
     }
     if (flags.has('--help')) {
-      print(selected ? { command: selected.command, description: selected.description, flags: selected.flags, arguments: selected.arguments,
+      await print(selected ? { command: selected.command, description: selected.description, flags: selected.flags, arguments: selected.arguments,
         examples: [`technitium-axi ${selected.command}`, `technitium-axi ${selected.command} --json`] } : help);
       return;
     }
-    if (command === 'schema') { print(JSON.parse(await readFile(new URL('../axi-credential.schema.json', import.meta.url), 'utf8'))); return; }
-    if (command === 'inventory') { print(inventory); return; }
-    if (command === 'config path') { print({ config: configPath(options.config) }); return; }
+    if (command === 'schema') { await print(JSON.parse(await readFile(new URL('../axi-credential.schema.json', import.meta.url), 'utf8'))); return; }
+    if (command === 'inventory') { await print(inventory); return; }
+    const { acquisitionKey, configPath, loadConfig, selectProfile } = await import('./credentials.js');
+    if (command === 'config path') { await print({ config: configPath(options.config) }); return; }
     if (command === 'config import') {
       if (!options.inputFile) throw new ToolError('USAGE', 'Config input is required', 'Use config import --input-file <file>');
+      const { PrivateFiles } = await import('./private-file.js');
       const config = await loadConfig(resolve(options.inputFile), true);
       await new PrivateFiles().write(configPath(options.config), JSON.stringify(config));
-      print({ config: configPath(options.config), profiles: Object.keys(config.profiles).length });
+      await print({ config: configPath(options.config), profiles: Object.keys(config.profiles).length });
       return;
     }
     if (command === 'profile list') {
       const config = await loadConfig(configPath(options.config), options.config !== undefined || process.env.TECHNITIUM_AXI_CONFIG !== undefined);
       const profiles = Object.keys(config.profiles).sort().map(name => ({ name, default: name === config.defaultProfile }));
-      print({ count: profiles.length, profiles, help: ['Run technitium-axi auth status --profile <name>'] });
+      await print({ count: profiles.length, profiles, help: ['Run technitium-axi auth status --profile <name>'] });
       return;
     }
     if (options.resultFile && !isAbsolute(options.resultFile)) throw new ToolError('USAGE', 'Result file must be absolute', 'Use --result-file <absolute-path>');
     const readContract = readContracts.find(item => item.command === command);
-    if (readContract) readInputs(readContract, readOptions);
+    const readsModule = readContract ? await import('./reads.js') : undefined;
+    if (readContract && readsModule) readsModule.readInputs(readContract, readOptions);
     const writeContract = writeContracts.find(item => item.command === command);
-    const input = writeContract ? await writeInput(writeContract, options.inputFile) : undefined;
+    const writesModule = writeContract ? await import('./writes.js') : undefined;
+    const input = writeContract && writesModule ? await writesModule.writeInput(writeContract, options.inputFile) : undefined;
     if (writeContract && ['OP-003', 'OP-004', 'OP-009', 'OP-099'].includes(writeContract.id) && flags.has('--execute') && !options.resultFile) throw new ToolError('USAGE', 'A protected result destination is required', 'Use --result-file <absolute-path>');
-    if (writeContract && options.resultFile && flags.has('--execute')) await new PrivateFiles().destination(options.resultFile);
+    if (writeContract && options.resultFile && flags.has('--execute')) {
+      const { PrivateFiles } = await import('./private-file.js');
+      await new PrivateFiles().destination(options.resultFile);
+    }
+    const { Redactor, saveResult, vendorRead } = await import('./vendor.js');
+    const activeRedactor = new Redactor();
+    redactor = activeRedactor;
     const credential = await selectProfile(options);
     let reconciliation;
     if (readOptions['--reconcile-profile']) {
       if (!readOptions['--reconcile'] || flags.has('--execute') || !['OP-119', 'OP-127'].includes(writeContract?.id ?? '')) throw new ToolError('USAGE', 'A replacement profile is supported only when reconciling cluster init or init-join', 'Supply --reconcile <audit-id> and --reconcile-profile <trusted-profile>');
       const replacement = await selectProfile({ ...options, profile: readOptions['--reconcile-profile'] });
       const replacementToken = await replacement.token();
-      redactor.add(replacementToken);
+      activeRedactor.add(replacementToken);
       reconciliation = { profile: replacement.profile, token: replacementToken, name: replacement.name };
     }
     let token: string | undefined;
     const acquisition = writeContract?.id === 'OP-002' || writeContract?.id === 'OP-003' && input?.parameters.pass !== undefined;
     if (acquisition) token = await acquisitionKey();
-    else if (command && command !== 'status') { token = await credential.token(); redactor.add(token); }
+    else if (command && command !== 'status') { token = await credential.token(); activeRedactor.add(token); }
     if (command === 'auth status') {
-      print({ profile: credential.name, source: credential.source, origin: credential.profile.origin,
+      await print({ profile: credential.name, source: credential.source, origin: credential.profile.origin,
         tokenKind: credential.profile.tokenKind, tokenSource: credential.tokenSource });
       return;
     }
-    const result = writeContract && input ? await writeOperation(writeContract, input, credential.profile, credential.name, token!,
+    const result = writeContract && input && writesModule ? await writesModule.writeOperation(writeContract, input, credential.profile, credential.name, token!,
       { execute: flags.has('--execute'), ...(readOptions['--confirm'] ? { confirm: readOptions['--confirm'] } : {}),
-        ...(readOptions['--reconcile'] ? { reconcile: readOptions['--reconcile'] } : {}), ...(reconciliation ? { reconciliation } : {}) }, redactor)
-      : readContract && !['OP-001', 'OP-006'].includes(readContract.id)
-      ? await readOperation(credential.profile, command, token, readOptions, flags.has('--full'))
+        ...(readOptions['--reconcile'] ? { reconcile: readOptions['--reconcile'] } : {}), ...(reconciliation ? { reconciliation } : {}) }, activeRedactor)
+      : readContract && readsModule && !['OP-001', 'OP-006'].includes(readContract.id)
+      ? await readsModule.readOperation(credential.profile, command, token, readOptions, flags.has('--full'))
       : await vendorRead(credential.profile, command === '' || command === 'status' ? 'status' : 'user session get', token);
-    if ('secret' in result && typeof result.secret === 'string') redactor.add(result.secret);
+    if ('secret' in result && typeof result.secret === 'string') activeRedactor.add(result.secret);
     let reference;
     if (options.resultFile) {
       await saveResult(options.resultFile, result.bytes);
@@ -117,11 +124,11 @@ export async function main(args: string[]): Promise<void> {
     }
     const executable = resolve(process.argv[1] ?? 'bin/technitium-axi.js');
     const home = homedir();
-    print({ ...(command === '' ? { bin: executable.startsWith(`${home}/`) ? `~${executable.slice(home.length)}` : executable, description: help.description } : {}),
+    await print({ ...(command === '' ? { bin: executable.startsWith(`${home}/`) ? `~${executable.slice(home.length)}` : executable, description: help.description } : {}),
       ...result.projection, ...(reference ? { result: reference } : {}) });
   } catch (error) {
     const failure = error instanceof ToolError ? error : new ToolError('CONFIG_INVALID', 'Unable to read the selected configuration or protected file', 'Check config path, SecretRef, ownership and file permissions');
-    print({ error: { code: failure.code, message: failure.message }, help: [failure.hint] });
+    await print({ error: { code: failure.code, message: failure.message }, help: [failure.hint] });
     process.exitCode = failure.exitCode;
   }
 }

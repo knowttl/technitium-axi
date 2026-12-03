@@ -1,10 +1,12 @@
 import type { SecretWriteContext } from './journey-types.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { chmod, readFile, readdir, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, readdir, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import matrix from '../tests/fixtures/configuration-matrix.json' with { type: 'json' };
 import { archive } from './read-journey.ts';
+import { fakeVendors } from './vendor-fixture.ts';
+import { innerConcurrency } from './limit.ts';
 
 interface Settings extends Record<string, unknown> {
   proxy: Record<string, unknown> | null; tsigKeys: { keyName: string; sharedSecret: string; algorithmName: string }[];
@@ -37,7 +39,6 @@ export async function settingsJourney({ task, directory, env, run, executable, v
       else if (key === 'reverseProxyNetworkACL') state.dnsReverseProxyNetworkACL = value;
       else state[key] = value;
     };
-    const getField = (key: string) => key.startsWith('proxy') ? state.proxy![key === 'proxyBypass' ? 'bypass' : key.slice(5).toLowerCase()] : state[key === 'reverseProxyNetworkACL' ? 'dnsReverseProxyNetworkACL' : key];
     vendors.responders.set('/api/settings/get', () => ({ body: { status: 'ok', response: state } }));
     vendors.responders.set('/api/settings/set', (incoming, bytes) => {
       assert.equal(incoming.headers.authorization, `Bearer ${token}`);
@@ -79,24 +80,91 @@ export async function settingsJourney({ task, directory, env, run, executable, v
       assert.equal(result.result.sha256, hash(protectedBytes));
       assert.equal((await stat(resultFile)).mode & 0o777, 0o600);
     }
-    if (task !== 'B4.03') for (const row of matrix.settings) for (const encoding of row.encoding) {
-      state = initial();
-      const resolve = (value: unknown): unknown => (value as { env?: string })?.env ? (value as { env: string }).env === 'OLD_SECRET' ? 'SYNTHETIC-old-secret' : secret : Array.isArray(value) ? value.map(item => item?.sharedSecret?.env ? { ...item, sharedSecret: secret } : item) : value;
-      setField(row.parameter, resolve(row.seed));
-      const before = structuredClone(state);
-      const input = { parameters: { [row.parameter]: row.changed }, baseline: { [row.parameter]: row.seed }, encoding };
-      await execute('settings set', input, { OLD_SECRET: 'SYNTHETIC-old-secret' });
-      const expected = resolve(row.changed);
-      assert.deepEqual(getField(row.parameter), row.parameter === 'tsigKeys' ? (expected as { keyName: string }[]).map(item => ({ ...item, keyName: item.keyName.toLowerCase().replace(/\.$/, '') })) : row.parameter.endsWith('CertificatePassword') ? '************' : expected, row.parameter);
-      const complement = structuredClone(state);
-      if (row.parameter.startsWith('proxy')) {
-        const property = row.parameter === 'proxyBypass' ? 'bypass' : row.parameter.slice(5).toLowerCase();
-        complement.proxy![property] = before.proxy![property];
-      }
-      else delete complement[row.parameter === 'reverseProxyNetworkACL' ? 'dnsReverseProxyNetworkACL' : row.parameter];
-      const preserved = structuredClone(before);
-      if (!row.parameter.startsWith('proxy')) delete preserved[row.parameter === 'reverseProxyNetworkACL' ? 'dnsReverseProxyNetworkACL' : row.parameter];
-      assert.deepEqual(complement, preserved, row.parameter);
+    if (task !== 'B4.03') {
+      const pairs = matrix.settings.flatMap(row => row.encoding.map(encoding => ({ row, encoding })));
+      const workers = Math.min(innerConcurrency(), pairs.length);
+      const resolveValue = (value: unknown): unknown => (value as { env?: string })?.env ? (value as { env: string }).env === 'OLD_SECRET' ? 'SYNTHETIC-old-secret' : secret : Array.isArray(value) ? value.map(item => item?.sharedSecret?.env ? { ...item, sharedSecret: secret } : item) : value;
+      await Promise.all(Array.from({ length: workers }, async (_, worker) => {
+        const workerDir = join(directory, `settings-matrix-${worker}`);
+        const workerStateDir = join(workerDir, 'state');
+        await mkdir(workerStateDir, { recursive: true, mode: 0o700 });
+        const workerVendors = await fakeVendors(workerDir);
+        try {
+          workerVendors.tokens.set('alpha', token);
+          const workerConfig = join(workerDir, 'config.json');
+          await writeFile(workerConfig, JSON.stringify({ version: 1, profiles: { alpha: {
+            origin: workerVendors.origins[0], auth: 'token', tokenKind: 'api', username: 'planner',
+            token: { env: 'WRITE_TOKEN' }, caFile: workerVendors.caFile, tlsServerName: 'localhost',
+            writes: { allowWrites: true, operations: ['OP-080'] },
+          } } }), { mode: 0o600 });
+          let workerState: Settings = initial();
+          const setWorkerField = (key: string, value: unknown) => {
+            if (['webServiceTlsCertificatePassword', 'dnsTlsCertificatePassword'].includes(key)) value = '************';
+            if (key.startsWith('proxy')) workerState.proxy![key === 'proxyBypass' ? 'bypass' : key.slice(5).toLowerCase()] = value;
+            else if (key === 'reverseProxyNetworkACL') workerState.dnsReverseProxyNetworkACL = value;
+            else workerState[key] = value;
+          };
+          const getWorkerField = (key: string) => key.startsWith('proxy') ? workerState.proxy![key === 'proxyBypass' ? 'bypass' : key.slice(5).toLowerCase()] : workerState[key === 'reverseProxyNetworkACL' ? 'dnsReverseProxyNetworkACL' : key];
+          workerVendors.responders.set('/api/settings/get', () => ({ body: { status: 'ok', response: workerState } }));
+          workerVendors.responders.set('/api/settings/set', (incoming, bytes) => {
+            assert.equal(incoming.headers.authorization, `Bearer ${token}`);
+            const json = incoming.headers['content-type'] === 'application/json';
+            const data = json ? JSON.parse(bytes.toString()) : Object.fromEntries(new URLSearchParams(bytes.toString()));
+            assert.ok(!Object.hasOwn(data, 'token'));
+            for (const [key, raw] of Object.entries(data)) {
+              const field = fields[key];
+              let value = raw;
+              if (!json) {
+                if (field!.type === 'boolean') value = raw === 'true';
+                else if (field!.type === 'integer') value = Number(raw);
+                else if (field!.type === 'list' || field!.type === 'ports') value = raw === '' ? [] : (raw as string).split(',').map(item => field!.type === 'ports' ? Number(item) : item);
+                else if (field!.type === 'rows') {
+                  const cells = raw === '' ? [] : (raw as string).split('|');
+                  value = [];
+                  for (let i = 0; i < cells.length; i += field!.columns!.length) (value as Record<string, unknown>[]).push(Object.fromEntries(field!.columns!.map((column, j) => [column, key.startsWith('qpm') ? Number(cells[i + j]) : cells[i + j]])));
+                }
+              }
+              if (key === 'tsigKeys') value = (value as { keyName: string; sharedSecret: string }[]).map(row => ({ ...row, keyName: row.keyName.toLowerCase().replace(/\.$/, ''), sharedSecret: row.sharedSecret || secret }));
+              setWorkerField(key, value);
+            }
+            return { body: { status: 'ok', response: workerState } };
+          });
+          let seq = 0;
+          const workerEnv = { ...env, XDG_STATE_HOME: workerStateDir, LOCALAPPDATA: workerStateDir, WRITE_TOKEN: token, OPERATION_SECRET: secret, OLD_SECRET: 'SYNTHETIC-old-secret' };
+          const workerCall = async (input: Record<string, unknown>, flags: string[] = []) => {
+            const file = join(workerDir, `input-${seq++}.json`);
+            await writeFile(file, JSON.stringify(input), { mode: 0o600 });
+            const result = await run(executable, ['settings', 'set', '--input-file', file, '--config', workerConfig, '--json', ...flags], { env: workerEnv });
+            assert.equal(result.stderr, '', result.stderr);
+            for (const canary of [token, secret]) for (const form of [canary, encodeURIComponent(canary), JSON.stringify(canary).slice(1, -1), Buffer.from(canary).toString('base64')]) assert.ok(!result.stdout.includes(form), result.stdout);
+            assert.equal(result.code, 0, result.stdout);
+            return JSON.parse(result.stdout);
+          };
+          for (let i = worker; i < pairs.length; i += workers) {
+            const { row, encoding } = pairs[i]!;
+            workerState = initial();
+            setWorkerField(row.parameter, resolveValue(row.seed));
+            const before = structuredClone(workerState);
+            const input = { parameters: { [row.parameter]: row.changed }, baseline: { [row.parameter]: row.seed }, encoding };
+            const preview = await workerCall(input);
+            await workerCall(input, ['--execute', '--confirm', preview.preview.digest]);
+            const expected = resolveValue(row.changed);
+            assert.deepEqual(getWorkerField(row.parameter), row.parameter === 'tsigKeys' ? (expected as { keyName: string }[]).map(item => ({ ...item, keyName: item.keyName.toLowerCase().replace(/\.$/, '') })) : row.parameter.endsWith('CertificatePassword') ? '************' : expected, row.parameter);
+            const complement = structuredClone(workerState);
+            if (row.parameter.startsWith('proxy')) {
+              const property = row.parameter === 'proxyBypass' ? 'bypass' : row.parameter.slice(5).toLowerCase();
+              complement.proxy![property] = before.proxy![property];
+            }
+            else delete complement[row.parameter === 'reverseProxyNetworkACL' ? 'dnsReverseProxyNetworkACL' : row.parameter];
+            const preserved = structuredClone(before);
+            if (!row.parameter.startsWith('proxy')) delete preserved[row.parameter === 'reverseProxyNetworkACL' ? 'dnsReverseProxyNetworkACL' : row.parameter];
+            assert.deepEqual(complement, preserved, row.parameter);
+          }
+        } finally {
+          vendors.traces.push(...workerVendors.traces);
+          await workerVendors.close();
+        }
+      }));
     }
     state = initial();
     state.tsigKeys = [];
