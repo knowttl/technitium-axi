@@ -38,7 +38,7 @@
     "test:cluster": "node scripts/netns.ts node scripts/run-journeys.ts B5.03",
     "test:zones": "node scripts/netns.ts node --test tests/zone-writes.test.ts",
     "test:apps-restore": "node scripts/netns.ts node --test tests/apps-restore.test.ts",
-    "prepack": "npm run build && npm run check:generated"
+    "prepack": "npm run check:generated"
   },
   "dependencies": {
     "@toon-format/toon": "2.3.1",
