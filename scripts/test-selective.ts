@@ -1,5 +1,7 @@
-import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
+import { lstatSync } from 'node:fs';
+import { constants } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -169,11 +171,27 @@ const NETNS_FULL_TESTS = [
   'tests/apps-restore.test.ts',
 ] as const;
 
+const REGISTERED_TEST_FILES: ReadonlySet<string> = new Set([
+  ...HOST_UNIT_TESTS,
+  ...NETNS_FULL_TESTS,
+]);
+
 const normalizePath = (file: string): string =>
   file.trim().replaceAll('\\', '/').replace(/^\.\//, '');
 
-export const isDocsOnlyFile = (file: string, exists: (path: string) => boolean = () => true): boolean => {
-  if (REQUIRED_PACKAGE_DOCS.has(file)) return exists(file);
+const isRegularFileOnDisk = (path: string): boolean => {
+  try {
+    return lstatSync(join(process.cwd(), path)).isFile();
+  } catch {
+    return false;
+  }
+};
+
+const isUnregisteredTestFile = (file: string): boolean =>
+  file.startsWith('tests/') && file.endsWith('.test.ts') && !REGISTERED_TEST_FILES.has(file);
+
+export const isDocsOnlyFile = (file: string, isRegularFile: (path: string) => boolean = () => true): boolean => {
+  if (REQUIRED_PACKAGE_DOCS.has(file)) return isRegularFile(file);
   return DOCS_ONLY_FILES.has(file) || (file.startsWith('docs/') && file.endsWith('.md'));
 };
 
@@ -182,7 +200,7 @@ export const isFullSuiteTrigger = (file: string): boolean =>
 
 export function planSelective(
   changedFiles: readonly string[],
-  exists: (path: string) => boolean = path => existsSync(join(process.cwd(), path)),
+  isRegularFile: (path: string) => boolean = isRegularFileOnDisk,
 ): SelectivePlan {
   const files = [...new Set(changedFiles.map(normalizePath).filter(Boolean))].sort();
   if (files.length === 0) {
@@ -199,7 +217,7 @@ export function planSelective(
       unitTests: [],
     };
   }
-  if (files.every(file => isDocsOnlyFile(file, exists))) {
+  if (files.every(file => isDocsOnlyFile(file, isRegularFile))) {
     return {
       mode: 'skip',
       reason: 'docs-only diff; skipping netns, journey, and unit tests',
@@ -215,12 +233,13 @@ export function planSelective(
   }
   const triggers: string[] = [];
   for (const file of files) {
-    if (isDocsOnlyFile(file, exists)) continue;
+    if (isDocsOnlyFile(file, isRegularFile)) continue;
     if (isFullSuiteTrigger(file) || !Object.hasOwn(LEAF_TARGETS, file)) {
       triggers.push(file);
     }
   }
   if (triggers.length > 0) {
+    const extraTests = files.filter(file => isUnregisteredTestFile(file) && isRegularFile(file));
     return {
       mode: 'full',
       reason: `shared, core, config, fixture, or unmapped files changed: ${triggers.join(', ')}`,
@@ -231,7 +250,7 @@ export function planSelective(
       contract: true,
       journeys: ['*'],
       netnsTests: [...NETNS_FULL_TESTS],
-      unitTests: [...HOST_UNIT_TESTS],
+      unitTests: [...HOST_UNIT_TESTS, ...extraTests],
     };
   }
   let contract = false;
@@ -286,20 +305,46 @@ function detectChangedFiles(baseRef: string): { ok: true; files: string[] } | { 
   return { ok: true, files: [...diff.lines, ...untracked.lines] };
 }
 
-function runCommand(command: string, args: string[], extraEnv?: NodeJS.ProcessEnv): number {
+const cancellationSignals = ['SIGINT', 'SIGTERM'] as const;
+type CancellationSignal = (typeof cancellationSignals)[number];
+let activeChild: ChildProcess | undefined;
+let cancelled: CancellationSignal | undefined;
+
+const handleSignal = (signal: CancellationSignal): void => {
+  if (cancelled) return;
+  cancelled = signal;
+  activeChild?.kill(signal);
+};
+
+export function runCommand(command: string, args: string[], extraEnv?: NodeJS.ProcessEnv): Promise<number> {
+  if (cancelled) return Promise.resolve(128 + constants.signals[cancelled]);
   console.error(`selective: running ${command} ${args.join(' ')}`);
-  const result = spawnSync(command, args, {
-    stdio: 'inherit',
-    ...(extraEnv ? { env: { ...process.env, ...extraEnv } } : {}),
+  return new Promise(resolve => {
+    const child = spawn(command, args, {
+      stdio: 'inherit',
+      ...(extraEnv ? { env: { ...process.env, ...extraEnv } } : {}),
+    });
+    activeChild = child;
+    let settled = false;
+    const finish = (code: number) => {
+      if (settled) return;
+      settled = true;
+      if (activeChild === child) activeChild = undefined;
+      resolve(code);
+    };
+    child.once('error', error => {
+      console.error(`selective: failed to launch ${command}: ${error.message}`);
+      finish(1);
+    });
+    child.once('close', (code, signal) => {
+      if (cancelled) finish(128 + constants.signals[cancelled]);
+      else if (signal) finish(128 + constants.signals[signal]);
+      else finish(code ?? 1);
+    });
   });
-  if (result.error) {
-    console.error(`selective: failed to launch ${command}: ${result.error.message}`);
-    return 1;
-  }
-  return result.status ?? 1;
 }
 
-function executePlan(plan: SelectivePlan): number {
+async function executePlan(plan: SelectivePlan): Promise<number> {
   console.error(`selective: mode=${plan.mode} (${plan.reason})`);
   console.error(`selective: changed files (${plan.files.length}): ${plan.files.join(', ') || '(none)'}`);
   if (plan.mode === 'skip') {
@@ -307,25 +352,25 @@ function executePlan(plan: SelectivePlan): number {
     return 0;
   }
   if (plan.typecheck) {
-    const status = runCommand('npm', ['run', 'typecheck']);
+    const status = await runCommand('npm', ['run', 'typecheck']);
     if (status !== 0) return status;
   }
   if (plan.checkGenerated) {
-    const status = runCommand('npm', ['run', 'check:generated']);
+    const status = await runCommand('npm', ['run', 'check:generated']);
     if (status !== 0) return status;
   }
   const requireNetnsEnv = { TECHNITIUM_AXI_TEST_REQUIRE_NETNS: '1' };
   if (plan.mode === 'full') {
-    const netnsStatus = runCommand(
+    const netnsStatus = await runCommand(
       process.execPath,
       ['scripts/netns.ts', 'sh', '-c', 'npm test && node --test tests/journey.test.ts'],
       requireNetnsEnv,
     );
     if (netnsStatus !== 0) return netnsStatus;
-    return runCommand(process.execPath, ['--test', ...HOST_UNIT_TESTS]);
+    return await runCommand(process.execPath, ['--test', ...plan.unitTests]);
   }
   if (plan.unitTests.length > 0) {
-    const status = runCommand(process.execPath, ['--test', ...plan.unitTests]);
+    const status = await runCommand(process.execPath, ['--test', ...plan.unitTests]);
     if (status !== 0) return status;
   } else {
     console.error('selective: skipping unrelated host unit tests');
@@ -335,7 +380,7 @@ function executePlan(plan: SelectivePlan): number {
   if (plan.journeys.length > 0) netnsCommands.push(`node scripts/run-journeys.ts ${plan.journeys.join(' ')}`);
   if (plan.netnsTests.length > 0) netnsCommands.push(`node --test ${plan.netnsTests.join(' ')}`);
   if (netnsCommands.length > 0) {
-    const status = runCommand(process.execPath, ['scripts/netns.ts', 'sh', '-c', netnsCommands.join(' && ')], requireNetnsEnv);
+    const status = await runCommand(process.execPath, ['scripts/netns.ts', 'sh', '-c', netnsCommands.join(' && ')], requireNetnsEnv);
     if (status !== 0) return status;
   } else {
     console.error('selective: skipping netns tier and journey suite (diff cannot affect packaged journeys)');
@@ -380,6 +425,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (dryRun) {
     console.log(JSON.stringify(plan, null, 2));
   } else {
-    process.exitCode = executePlan(plan);
+    for (const signal of cancellationSignals) process.on(signal, handleSignal);
+    try {
+      process.exitCode = await executePlan(plan);
+    } finally {
+      for (const signal of cancellationSignals) process.off(signal, handleSignal);
+    }
   }
 }

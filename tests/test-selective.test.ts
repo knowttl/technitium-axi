@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, unlink, watch, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
@@ -138,6 +138,17 @@ test('unmapped or newly added files fall back to the full suite', () => {
   assert.deepEqual(plan.triggers, ['src/future-module.ts']);
 });
 
+test('newly added unregistered test files are included in full-suite unitTests', () => {
+  const added = planSelective(['tests/new-feature.test.ts'], path => path === 'tests/new-feature.test.ts');
+  assert.equal(added.mode, 'full');
+  assert.deepEqual(added.triggers, ['tests/new-feature.test.ts']);
+  assert.ok(added.unitTests.includes('tests/new-feature.test.ts'));
+
+  const deleted = planSelective(['tests/removed-feature.test.ts'], () => false);
+  assert.equal(deleted.mode, 'full');
+  assert.equal(deleted.unitTests.includes('tests/removed-feature.test.ts'), false);
+});
+
 test('classification sets are disjoint and reference existing repository files', () => {
   for (const file of FULL_SUITE_FILES) {
     assert.equal(Object.hasOwn(LEAF_TARGETS, file), false, `${file} must not be in both FULL_SUITE_FILES and LEAF_TARGETS`);
@@ -154,7 +165,7 @@ test('classification sets are disjoint and reference existing repository files',
   }
 });
 
-test('renaming a shared fixture or README.md to docs triggers the full suite', { skip: !gitAvailable && 'git is unavailable in PATH' }, async () => {
+test('renaming a shared fixture or replacing README.md with a symlink triggers the full suite', { skip: !gitAvailable && 'git is unavailable in PATH' }, async () => {
   const repo = await mkdtemp(join(tmpdir(), 'technitium-selective-rename-'));
   try {
     const git = (args: string[]) => {
@@ -184,19 +195,76 @@ test('renaming a shared fixture or README.md to docs triggers the full suite', {
     assert.deepEqual(fixturePlan.files, ['docs/setup.md', 'tests/fixtures/setup.json']);
 
     git(['mv', 'README.md', 'docs/README.md']);
-    git(['commit', '-m', 'move README into docs']);
-    const readmeResult = spawnSync(
+    await symlink('docs/README.md', join(repo, 'README.md'));
+    git(['add', 'README.md']);
+    git(['commit', '-m', 'replace README with symlink']);
+    const symlinkResult = spawnSync(
       process.execPath,
       [selectiveScript, '--dry-run', '--base', 'HEAD~1'],
       { cwd: repo, encoding: 'utf8' },
     );
-    assert.equal(readmeResult.status, 0, readmeResult.stderr);
-    const readmePlan = JSON.parse(readmeResult.stdout) as { mode: string; triggers: string[]; files: string[] };
-    assert.equal(readmePlan.mode, 'full');
-    assert.deepEqual(readmePlan.triggers, ['README.md']);
-    assert.deepEqual(readmePlan.files, ['README.md', 'docs/README.md']);
+    assert.equal(symlinkResult.status, 0, symlinkResult.stderr);
+    const symlinkPlan = JSON.parse(symlinkResult.stdout) as { mode: string; triggers: string[]; files: string[] };
+    assert.equal(symlinkPlan.mode, 'full');
+    assert.deepEqual(symlinkPlan.triggers, ['README.md']);
+
+    await unlink(join(repo, 'README.md'));
+    git(['add', '-u']);
+    git(['commit', '-m', 'delete README symlink']);
+    const deletedResult = spawnSync(
+      process.execPath,
+      [selectiveScript, '--dry-run', '--base', 'HEAD~2'],
+      { cwd: repo, encoding: 'utf8' },
+    );
+    assert.equal(deletedResult.status, 0, deletedResult.stderr);
+    const deletedPlan = JSON.parse(deletedResult.stdout) as { mode: string; triggers: string[] };
+    assert.equal(deletedPlan.mode, 'full');
+    assert.deepEqual(deletedPlan.triggers, ['README.md']);
   } finally {
     await rm(repo, { recursive: true, force: true });
+  }
+});
+
+test('SIGTERM sent to selector is forwarded to its active child before exit', { timeout: 15000 }, async () => {
+  const temporary = await mkdtemp(join(tmpdir(), 'technitium-selective-signal-'));
+  const binDir = join(temporary, 'bin');
+  const markersDir = join(temporary, 'markers');
+  await mkdir(binDir, { recursive: true });
+  await mkdir(markersDir, { recursive: true });
+  const readyFile = join(markersDir, 'ready');
+  const caughtFile = join(markersDir, 'caught');
+  const fakeNpm = join(binDir, 'npm');
+  await writeFile(
+    fakeNpm,
+    `#!/bin/sh\ntrap 'printf caught > "${caughtFile}"; exit 143' TERM\nprintf ready > "${readyFile}"\nsleep 30 &\nwait $!\n`,
+  );
+  await chmod(fakeNpm, 0o755);
+  const controller = new AbortController();
+  const events = watch(markersDir, { signal: controller.signal });
+  const child = spawn(
+    process.execPath,
+    [selectiveScript, '--base', 'refs/heads/nonexistent-selective-base'],
+    {
+      cwd: temporary,
+      env: { ...process.env, PATH: `${binDir}${delimiter}${process.env.PATH ?? ''}` },
+      stdio: 'ignore',
+    },
+  );
+  try {
+    for await (const event of events) {
+      if (event.filename === 'ready') break;
+    }
+    child.kill('SIGTERM');
+    const code = await new Promise<number | null>((resolve, reject) => {
+      child.once('error', reject);
+      child.once('close', status => resolve(status));
+    });
+    assert.equal(code, 143);
+    assert.equal(await readFile(caughtFile, 'utf8'), 'caught');
+  } finally {
+    controller.abort();
+    child.kill('SIGKILL');
+    await rm(temporary, { recursive: true, force: true });
   }
 });
 
