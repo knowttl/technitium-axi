@@ -60,6 +60,8 @@ if (process.argv.includes('--check')) {
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    await mkdir(dirname(distDestination), { recursive: true });
+    await writeFile(distDestination, content);
   }
 } else {
   await mkdir(dirname(sourceDestination), { recursive: true });
