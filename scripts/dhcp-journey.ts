@@ -33,6 +33,7 @@ const mac = '00-11-22-33-44-55';
 const reservation = { hostName: null, hardwareAddress: mac, address: '192.0.2.20', comments: null };
 const decoy = { hostName: 'keep', hardwareAddress: '00-11-22-33-44-66', address: '192.0.2.21', comments: 'keep' };
 const normalizeMac = (value: string) => value.replace(/:/g, '-').toUpperCase();
+const reservationComment = 'desk|west\nsecond line';
 
 export async function dhcpJourney({ task, directory, env, run, executable, vendors, config, token, configure, success, failure, execute }: WriteContext) {
   const read = async (command: string, flags: string[] = []) => {
@@ -141,7 +142,7 @@ export async function dhcpJourney({ task, directory, env, run, executable, vendo
     const parameters: Record<string, unknown> = { name: 'lab', ...(id < '090' ? { clientIdentifier: '1-001122334455' }
       : id === '092' ? { newName: 'lab-new', leaseTimeDays: 1, leaseTimeHours: 2, leaseTimeMinutes: 0, pingCheckEnabled: false,
         genericOptions: [{ code: 150, value: 'c0000214' }], staticRoutes: [{ destination: '198.51.100.0', subnetMask: '255.255.255.0', router: '192.0.2.1' }] }
-        : id === '093' ? { hardwareAddress: mac, ipAddress: '192.0.2.20', hostName: 'workstation', comments: 'owned' }
+        : id === '093' ? { hardwareAddress: mac, ipAddress: '192.0.2.20', hostName: 'workstation', comments: reservationComment }
           : id === '094' ? { hardwareAddress: mac } : {}) };
     const input = { parameters, ...(id === '092' ? { baseline: { newName: 'lab', leaseTimeDays: 7, leaseTimeHours: 0, leaseTimeMinutes: 0,
       pingCheckEnabled: true, genericOptions: beforeScopes[0]!.genericOptions, staticRoutes: beforeScopes[0]!.staticRoutes } } : {}) };
@@ -163,7 +164,7 @@ export async function dhcpJourney({ task, directory, env, run, executable, vendo
       Object.assign(expectedScopes[0]!,  patch, { name: newName, genericOptions: [{ code: 150, value: 'C0:00:02:14' }] });
       expectedLeases[0]!.scope = newName as string;
     }
-    if (id === '093') expectedScopes[0]!.reservedLeases.unshift({ ...reservation, hostName: 'workstation', comments: 'owned' });
+    if (id === '093') expectedScopes[0]!.reservedLeases.unshift({ ...reservation, hostName: 'workstation', comments: reservationComment });
     if (id === '094') expectedScopes[0]!.reservedLeases.shift();
     if (['095', '096'].includes(id)) expectedScopes[0]!.enabled = id === '095';
     if (id === '097') { expectedScopes.shift(); expectedLeases.shift(); await assert.rejects(stat(scopeFile), { code: 'ENOENT' }); }
@@ -279,9 +280,18 @@ export async function dhcpJourney({ task, directory, env, run, executable, vendo
       assert.deepEqual(await read('dhcp scope get', ['--name', 'lab']),
         { ...before, useThisDnsServer: false, dnsServers: ['192.0.2.2'], leaseTimeDays: 2 });
     } else if (id === '093') {
-      await failure('CONFLICT', command, { parameters: { name: 'lab', hardwareAddress: '00-11-22-33-44-77', ipAddress: '192.0.2.21' } },
-        ['--execute', '--confirm', (await success(command, { parameters: { name: 'lab', hardwareAddress: '00-11-22-33-44-77', ipAddress: '192.0.2.21' } })).preview.digest]);
-      assert.deepEqual((await read('dhcp scope get', ['--name', 'lab'])).reservedLeases, expectedScopes[0]!.reservedLeases);
+      const second = { name: 'lab', hardwareAddress: '00-11-22-33-44-77', ipAddress: '192.0.2.22' };
+      expectedWire = second;
+      await execute(command, { parameters: second });
+      for (const collision of [{ hardwareAddress: '00-11-22-33-44-88', ipAddress: '192.0.2.21' },
+        { hardwareAddress: '00:11:22:33:44:77', ipAddress: '192.0.2.23' }]) {
+        const conflict = { parameters: { name: 'lab', ...collision } };
+        await failure('CONFLICT', command, conflict, ['--execute', '--confirm', (await success(command, conflict)).preview.digest]);
+      }
+      assert.deepEqual((await read('dhcp scope get', ['--name', 'lab'])).reservedLeases, [
+        ...expectedScopes[0]!.reservedLeases,
+        { hardwareAddress: second.hardwareAddress, address: second.ipAddress, hostName: null, comments: null },
+      ]);
     } else {
       const missing = { parameters: { ...parameters, name: 'absent' } };
       expectedWire = Object.fromEntries(Object.entries(missing.parameters).map(([key, value]) => [key, String(value)]));

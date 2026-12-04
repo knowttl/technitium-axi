@@ -561,9 +561,17 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
   }
   let expected: string | undefined;
   if (contract.id === 'OP-093') {
-    const scope = await baselineRead({ ...contract, baselinePath: '/api/dhcp/scopes/get', baselineTarget: ['name'] }, profile, token, parameters, ['reservedLeases']);
+    const scope = await baselineResponse({ ...contract, baselinePath: '/api/dhcp/scopes/get', baselineTarget: ['name'] }, profile, token, parameters);
+    if (!Array.isArray(scope.reservedLeases)) throw new ToolError('UPSTREAM_INVALID', 'Scope reservations are missing', 'Read the selected scope and check the server API version', 1);
+    const reservations = scope.reservedLeases.map((row: unknown) => {
+      if (!object(row) || typeof row.hardwareAddress !== 'string' || !/^[\da-f]{2}(?:[:-][\da-f]{2})*$/i.test(row.hardwareAddress)
+        || typeof row.address !== 'string' || isIP(row.address) === 0) {
+        throw new ToolError('UPSTREAM_INVALID', 'Scope reservation has an invalid hardware or IP address', 'Read the selected scope and check the server API version', 1);
+      }
+      return { hardwareAddress: row.hardwareAddress.replace(/:/g, '-').toUpperCase(), address: row.address };
+    });
     const mac = String(parameters.hardwareAddress).replace(/:/g, '-').toUpperCase();
-    if ((scope.selected.reservedLeases as Record<string, unknown>[]).some(row => row.hardwareAddress === mac || row.address === parameters.ipAddress)) {
+    if (reservations.some(row => row.hardwareAddress === mac || row.address === parameters.ipAddress)) {
       throw new ToolError('CONFLICT', 'A reservation already uses the selected hardware or IP address', 'Read the selected scope reservations and choose an unused address and hardware identifier', 1);
     }
   }
