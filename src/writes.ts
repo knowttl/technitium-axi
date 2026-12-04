@@ -54,22 +54,25 @@ function permissionRows(key: string, value: unknown): Record<string, unknown>[] 
 }
 
 function address(value: string): string {
-  if (isIP(value) === 6) return new URL(`http://[${value}]/`).hostname.slice(1, -1);
-  return value;
+  if (isIP(value) !== 6) return value;
+  const [ip, scope] = value.split('%');
+  const normalized = new URL(`http://[${ip}]/`).hostname.slice(1, -1);
+  return scope === undefined ? normalized : `${normalized}%${scope}`;
 }
 
 function network(value: string): string {
   const denied = value.startsWith('!');
-  const [ip, suffix] = (denied ? value.slice(1) : value).split('/');
-  const version = isIP(ip!);
+  const [literal, suffix] = (denied ? value.slice(1) : value).split('/');
+  const version = isIP(literal!);
   if (!version) return value;
   const bits = version === 4 ? 32 : 128;
   const prefix = suffix === undefined ? bits : Number(suffix);
   if (!Number.isInteger(prefix) || prefix < 0 || prefix > bits) return value;
+  const [ip, scope] = address(literal!).split('%');
   let words: string[];
   if (version === 4) words = ip!.split('.');
   else {
-    const [left, right] = address(ip!).split('::');
+    const [left, right] = ip!.split('::');
     const start = left ? left.split(':') : [];
     const end = right ? right.split(':') : [];
     words = right === undefined ? start : [...start, ...Array(8 - start.length - end.length).fill('0'), ...end];
@@ -79,7 +82,7 @@ function network(value: string): string {
   const shift = BigInt(bits - prefix);
   const masked = (numeric >> shift) << shift;
   const result = Array.from({ length: version === 4 ? 4 : 8 }, (_, index) => Number((masked >> (BigInt((version === 4 ? 3 : 7) - index) * width)) & ((1n << width) - 1n)).toString(version === 4 ? 10 : 16)).join(version === 4 ? '.' : ':');
-  return `${denied ? '!' : ''}${address(result)}/${prefix}`;
+  return `${denied ? '!' : ''}${address(result)}${scope === undefined ? '' : `%${scope}`}/${prefix}`;
 }
 
 function settingsAddress(value: string): string {
