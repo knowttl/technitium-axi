@@ -54,6 +54,15 @@ export async function monitorJourney({ row, directory, vendors, success, fail, a
     vendors.responders.set(row.path, () => ({ bytes, contentType }));
     await saved(bytes);
     trace();
+    if (row.operation === 'OP-016') {
+      const metrics = Buffer.from('synthetic_metric 1\n'.repeat(6000));
+      vendors.responders.set(row.path, () => ({ bytes: metrics, contentType }));
+      for (const [flags, limit] of [[[], 1000], [['--full'], 100000]] as const) {
+        const preview = await success([...args, ...flags]);
+        assert.equal(preview.text, metrics.toString('utf8', 0, limit));
+        assert.equal(preview.complete, false);
+      }
+    }
     respond({ status: 'error', errorMessage: 'SYNTHETIC-upstream-canary' });
     await fail([...args, '--result-file', destination], 'UPSTREAM_ERROR');
     assert.deepEqual(await readFile(destination), bytes);
@@ -91,7 +100,7 @@ export async function monitorJourney({ row, directory, vendors, success, fail, a
     respond({ ...row.response, vendorExtension: 'future metadata', ...(row.operation === 'OP-078' ? {} : {
       response: { ...row.response.response, vendorExtension: 'future metadata' },
     }) });
-    const value = await success([...args, '--full']);
+    const value = await success(row.operation === 'OP-075' ? args : [...args, '--full']);
     trace();
     if (row.operation === 'OP-075') {
       respond(row.response);

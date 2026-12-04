@@ -125,9 +125,8 @@ export async function readOperation(profile: Profile, command: string, token: st
     }
     return response!;
   };
-  const paged = ['OP-020', 'OP-138'].includes(contract.id);
-  const pageSizeField = contract.id === 'OP-020' ? 'zonesPerPage' : 'entriesPerPage';
-  if (paged) {
+  const { pageSizeField } = contract;
+  if (pageSizeField) {
     if (!form.has('pageNumber')) form.set('pageNumber', '1');
     if (!form.has(pageSizeField)) form.set(pageSizeField, '100');
   }
@@ -175,7 +174,7 @@ export async function readOperation(profile: Profile, command: string, token: st
   let complete = true;
   let continuation: number | undefined;
   let stoppedBy: string | undefined;
-  if (paged && listKey) {
+  if (pageSizeField && listKey) {
     const validPage = (value: Record<string, unknown>, page: number) => Array.isArray(value[listKey]) &&
       (value.pageNumber === page || (contract.id === 'OP-020' && value.pageNumber === 0 &&
         value.totalPages === 0 && value.totalZones === 0 && (value[listKey] as unknown[]).length === 0));
@@ -257,7 +256,7 @@ export async function readOperation(profile: Profile, command: string, token: st
     let selected = value.slice(0, limit);
     bounds[key] = { returned: selected.length, available: value.length, complete: value.length <= limit };
     if (value.length > limit) complete = false;
-    if (value.length > limit && paged && key === listKey) continuation = Number(options['--page-number'] ?? 1);
+    if (value.length > limit && pageSizeField && key === listKey) continuation = Number(options['--page-number'] ?? 1);
     if (fields && key === listKey && rowShape && typeof rowShape === 'object') {
       selected = selected.map(row => Object.fromEntries(fields.filter(field => record(row) && Object.hasOwn(row, field)).map(field => [field, (row as Record<string, unknown>)[field]])));
     } else if (!full) {

@@ -62,7 +62,7 @@ The packaged `command-inventory.json` is the reference; this table lists the gro
 | Admin | `admin session list`, `admin user list`, `admin user get`, `admin group list`, `admin group get`, `admin permission list`, `admin permission get`, `admin sso get`, `admin ldap get`, `admin cluster state`, `admin cluster primary transfer-config` |
 | Logs | `log list`, `log download`, `log query`, `log export` |
 
-Read commands share `--config`, `--profile`, `--json`, `--result-file`, `--fields`, `--full`, `--max-bytes`, `--max-requests`, `--max-pages` and `--max-elapsed-ms`.
+Read commands list their available projection, paging and request controls in command help and inventory.
 Operation-specific flags such as `--node`, `--filter-name` and `--page-number` appear in each command's `--help`.
 Boolean read flags need an explicit value, for example `--list-zone true`; `--full` takes none.
 `--fields` selects top-level or row fields only, so a nested field such as a session's `partialToken` needs `--full`.

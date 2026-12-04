@@ -161,7 +161,6 @@
         "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms"
       ]
     },
@@ -185,7 +184,6 @@
         "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms"
       ]
     },
@@ -209,7 +207,6 @@
         "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms"
       ]
     },
@@ -229,11 +226,9 @@
         "--config",
         "--profile",
         "--result-file",
-        "--fields",
         "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms"
       ]
     },
@@ -308,7 +303,6 @@
         "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms",
         "--node",
         "--type",
@@ -408,7 +402,6 @@
         "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms",
         "--node",
         "--type",
@@ -522,7 +515,6 @@
         "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms",
         "--node"
       ]
@@ -558,11 +550,8 @@
         "--config",
         "--profile",
         "--result-file",
-        "--fields",
-        "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms",
         "--node",
         "--zone"
@@ -617,7 +606,6 @@
         "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms",
         "--node",
         "--zone",
@@ -667,7 +655,6 @@
         "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms",
         "--node",
         "--zone",
@@ -709,7 +696,6 @@
         "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms",
         "--node",
         "--zone"
@@ -750,7 +736,6 @@
         "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms",
         "--node",
         "--zone"
@@ -805,7 +790,6 @@
         "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms",
         "--node",
         "--domain",
@@ -852,7 +836,6 @@
         "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms",
         "--domain",
         "--direction"
@@ -904,7 +887,6 @@
         "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms",
         "--node",
         "--domain",
@@ -935,11 +917,8 @@
         "--config",
         "--profile",
         "--result-file",
-        "--fields",
-        "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms",
         "--node"
       ]
@@ -990,7 +969,6 @@
         "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms",
         "--node",
         "--domain",
@@ -1021,11 +999,8 @@
         "--config",
         "--profile",
         "--result-file",
-        "--fields",
-        "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms",
         "--node"
       ]
@@ -1058,7 +1033,6 @@
         "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms",
         "--node"
       ]
@@ -1091,7 +1065,6 @@
         "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms",
         "--node"
       ]
@@ -1127,11 +1100,8 @@
         "--config",
         "--profile",
         "--result-file",
-        "--fields",
-        "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms",
         "--node",
         "--name"
@@ -1179,7 +1149,6 @@
         "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms",
         "--node",
         "--domain",
@@ -1206,7 +1175,6 @@
         "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms"
       ]
     },
@@ -1230,7 +1198,6 @@
         "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms"
       ]
     },
@@ -1349,11 +1316,8 @@
         "--config",
         "--profile",
         "--result-file",
-        "--fields",
-        "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms",
         "--node",
         "--auth-config",
@@ -1480,7 +1444,6 @@
         "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms"
       ]
     },
@@ -1504,7 +1467,6 @@
         "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms"
       ]
     },
@@ -1536,7 +1498,6 @@
         "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms",
         "--name"
       ]
@@ -1569,7 +1530,6 @@
         "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms",
         "--node"
       ]
@@ -1602,7 +1562,6 @@
         "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms",
         "--node"
       ]
@@ -1649,7 +1608,6 @@
         "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms",
         "--node",
         "--user",
@@ -1684,7 +1642,6 @@
         "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms",
         "--node"
       ]
@@ -1731,7 +1688,6 @@
         "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms",
         "--node",
         "--group",
@@ -1766,7 +1722,6 @@
         "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms",
         "--node"
       ]
@@ -1806,7 +1761,6 @@
         "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms",
         "--section",
         "--include-users-and-groups"
@@ -1840,7 +1794,6 @@
         "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms",
         "--include-groups"
       ]
@@ -1880,7 +1833,6 @@
         "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms",
         "--node",
         "--include-server-ip-addresses"
@@ -1917,11 +1869,8 @@
         "--config",
         "--profile",
         "--result-file",
-        "--fields",
-        "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms",
         "--include-zones",
         "--if-modified-since"
@@ -2044,7 +1993,6 @@
         "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms",
         "--node"
       ]
@@ -2087,11 +2035,8 @@
         "--config",
         "--profile",
         "--result-file",
-        "--fields",
-        "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms",
         "--node",
         "--file-name",
@@ -2374,11 +2319,8 @@
         "--config",
         "--profile",
         "--result-file",
-        "--fields",
-        "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms",
         "--node",
         "--name",
@@ -2422,7 +2364,6 @@
         "--full",
         "--max-bytes",
         "--max-requests",
-        "--max-pages",
         "--max-elapsed-ms",
         "--include-groups"
       ]
