@@ -445,7 +445,8 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
   if (contract.id === 'OP-126' && clusterBefore && Number(parameters.configRefreshIntervalSeconds ?? clusterBefore.configRefreshIntervalSeconds) <= Number(parameters.heartbeatRefreshIntervalSeconds ?? clusterBefore.heartbeatRefreshIntervalSeconds)) usage('Config refresh interval must exceed heartbeat refresh interval');
   const acquisition = contract.id === 'OP-002' || contract.id === 'OP-003' && parameters.pass !== undefined;
   if (['OP-003', 'OP-004', 'OP-008', 'OP-009', 'OP-010', 'OP-011', 'OP-013'].includes(contract.id) && !acquisition && profile.tokenKind !== 'session') throw new ToolError('TOKEN_KIND', 'A Standard session is required', 'Explicitly sign in with a session profile', 1);
-  if (contract.id === 'OP-002' && (profile.tokenKind !== 'session' || !profile.username || profile.username !== parameters.user)) usage('Login requires a session profile whose username matches user');
+  if (contract.id === 'OP-002' && (profile.tokenKind !== 'session' || !profile.username || typeof parameters.user !== 'string'
+    || profile.username.toLowerCase() !== parameters.user.toLowerCase())) usage('Login requires a session profile whose username matches user');
   if (contract.id === 'OP-002') parameters.includeInfo = true;
   let route: { requested: string; effective: string; caller: string } | undefined;
   if (['OP-116', 'OP-117'].includes(contract.id)) {
@@ -668,7 +669,8 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
       if (contract.id === 'OP-099' && (typeof credential.username !== 'string' || credential.username.toLowerCase() !== String(parameters.user).toLowerCase() || credential.tokenName !== parameters.tokenName)) throw new Error('Issued token does not match the selected user and name');
     }
     if (contract.id === 'OP-002') {
-      if (value.username !== profile.username || typeof value.token !== 'string' || !object(value.info) || !object(value.info.permissions)) throw new Error('Issued identity does not match the selected profile');
+      if (typeof value.username !== 'string' || value.username.toLowerCase() !== profile.username?.toLowerCase()
+        || typeof value.token !== 'string' || !object(value.info) || !object(value.info.permissions)) throw new Error('Issued identity does not match the selected profile');
       if (Object.values(value.info.permissions).some(permission => !object(permission) || Object.values(permission).some(flag => typeof flag !== 'boolean'))) throw new Error('Invalid permission response');
       await storeSession(identity, profile, value.token);
     }
