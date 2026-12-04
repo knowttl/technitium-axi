@@ -52,7 +52,8 @@ export async function dhcpJourney({ task, directory, env, run, executable, vendo
       scopes = [
         { ...structuredClone(seeds.responses['OP-091']), name: 'lab', enabled: id === '096', startingAddress: '192.0.2.10', endingAddress: '192.0.2.100',
           subnetMask: '255.255.255.0', networkAddress: '192.0.2.0', broadcastAddress: '192.0.2.255', pingCheckEnabled: true,
-          reservedLeases: [structuredClone(decoy)], exclusions: [{ startingAddress: '192.0.2.90', endingAddress: '192.0.2.95' }] },
+          reservedLeases: [id === '093' ? { ...decoy, hardwareAddress: '001122334466' } : structuredClone(decoy)],
+          exclusions: [{ startingAddress: '192.0.2.90', endingAddress: '192.0.2.95' }] },
         { name: 'keep', enabled: id === '096', startingAddress: '198.51.100.10', endingAddress: '198.51.100.100', subnetMask: '255.255.255.0',
           networkAddress: '198.51.100.0', broadcastAddress: '198.51.100.255', reservedLeases: [], genericOptions: [] },
       ];
@@ -284,7 +285,7 @@ export async function dhcpJourney({ task, directory, env, run, executable, vendo
       expectedWire = second;
       await execute(command, { parameters: second });
       for (const collision of [{ hardwareAddress: '00-11-22-33-44-88', ipAddress: '192.0.2.21' },
-        { hardwareAddress: '00:11:22:33:44:77', ipAddress: '192.0.2.23' }]) {
+        { hardwareAddress: '00:11:22:33:44:66', ipAddress: '192.0.2.23' }]) {
         const conflict = { parameters: { name: 'lab', ...collision } };
         await failure('CONFLICT', command, conflict, ['--execute', '--confirm', (await success(command, conflict)).preview.digest]);
       }
