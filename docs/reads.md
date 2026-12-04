@@ -49,7 +49,7 @@ A provider-total mismatch is incomplete rather than a claim of exhaustive covera
 
 One immediate retry is permitted for HTTP 429, 502, 503 or 504 within the request and elapsed caps.
 A nonzero Retry-After prevents an immediate retry and produces retry guidance.
-Single-use identities never retry.
+Single-use identities never retry and return at most one page, with `nextPage` when more data remains.
 Transport, malformed JSON, missing required fields, invalid credentials, second-factor requirements, permission denial, unavailable operations and vendor failures have structured errors.
 Vendor error messages have control characters removed and are limited to 300 characters; stack traces are not echoed.
 Permission rows require all three boolean grants (`canView`, `canModify`, `canDelete`); a missing grant is an invalid response.

@@ -341,6 +341,15 @@ export async function readJourney({ task, temporary, env, run, executable, vendo
     attempts = 0;
     await fail(argumentsFor(row!), 'UPSTREAM_HTTP');
     assert.equal(attempts, 1);
+    attempts = 0;
+    vendors.responders.set(row!.path, () => ++attempts === 1
+      ? { body: { status: 'ok', response: { zones: [zones[0]], pageNumber: 1, totalPages: 2, totalZones: 2 } } }
+      : { body: { status: 'invalid-token' } });
+    const singleUse = await success(['zone', 'list', '--full']);
+    assert.deepEqual(singleUse.response.zones, [zones[0]], 'Single-use paging must preserve the completed page');
+    assert.equal(singleUse.output.complete, false);
+    assert.equal(singleUse.output.nextPage, 2);
+    assert.equal(attempts, 1, 'Single-use paging must send exactly one vendor request');
     await configure('api');
     for (const [response, code] of [
       [{ status: 429, body: {}, headers: { 'retry-after': '9' } }, 'RATE_LIMITED'],

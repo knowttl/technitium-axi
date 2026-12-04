@@ -205,7 +205,8 @@ export async function readOperation(profile: Profile, command: string, token: st
     while (hasNext(last)) {
       continuation = page + 1;
       complete = false;
-      if (!full || rows.length >= rowLimit || pages >= pageCap || requests >= requestCap || Date.now() - started >= elapsedCap || bytesRead >= byteCap) break;
+      if (!full || profile.tokenKind === 'single-use' || rows.length >= rowLimit || pages >= pageCap ||
+        requests >= requestCap || Date.now() - started >= elapsedCap || bytesRead >= byteCap) break;
       form.set('pageNumber', String(++page));
       let next;
       try { next = await request(); }
