@@ -132,6 +132,14 @@ export async function readJourney({ task, temporary, env, run, executable, vendo
         assert.deepEqual(help.flags, ['--json', '--help', '--config', '--profile', '--result-file',
           '--max-bytes', '--max-requests', '--max-elapsed-ms', '--node', '--zone']);
         await fail(['zone', 'export', '--zone', 'example.test', '--full'], 'USAGE');
+        for (const flag of ['--fields', '--max-pages']) {
+          for (const args of [['zone', 'export', flag], [flag, '--help', 'zone', 'export']]) {
+            const unsupported = await fail(args, 'USAGE');
+            assert.deepEqual(unsupported.help, [`Valid flags: ${[...help.flags, '--version', '-v', '-V'].join(', ')}`], args.join(' '));
+          }
+        }
+        const missing = await fail(['zone', 'export', '--zone'], 'USAGE');
+        assert.deepEqual(missing.help, ['Use --zone <value>']);
       }
       assert.deepEqual(inventory.commands.filter(command => command.operation && command.effect === 'read').map(command => command.operation).sort(),
         ['OP-001', 'OP-006', ...matrix.operations.map(row => row.operation)].sort());
