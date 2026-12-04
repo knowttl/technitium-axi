@@ -349,7 +349,7 @@ async function journalEntry(path: string): Promise<Record<string, any>> {
   }
 }
 
-async function baselineRead(contract: WriteContract, profile: Profile, token: string, parameters: Record<string, unknown>, fields: string[]) {
+async function baselineResponse(contract: WriteContract, profile: Profile, token: string, parameters: Record<string, unknown>) {
   const target = new URLSearchParams();
   for (const key of contract.baselineTarget ?? []) if (parameters[key] !== undefined) target.set(key, String(parameters[key]));
   const result = await vendorRequest(profile, contract.baselinePath!, target.toString(), token, {}, { bytes: 16 * 1024 * 1024, elapsedMs: 10000 });
@@ -357,7 +357,14 @@ async function baselineRead(contract: WriteContract, profile: Profile, token: st
   const value: unknown = JSON.parse(result.bytes.toString());
   checkStatus(value);
   if (!object(value.response)) throw new ToolError('UPSTREAM_INVALID', 'Selected baseline fields are missing', 'Check the selected target and API version', 1);
-  const response = value.response;
+  return value.response;
+}
+
+async function baselineRead(contract: WriteContract, profile: Profile, token: string, parameters: Record<string, unknown>, fields: string[]) {
+  return selectBaseline(contract, parameters, fields, await baselineResponse(contract, profile, token, parameters));
+}
+
+function selectBaseline(contract: WriteContract, parameters: Record<string, unknown>, fields: string[], response: Record<string, unknown>) {
   const preserved: Record<string, unknown> = {};
   if (contract.id === 'OP-080') for (const prefix of ['webServiceTlsCertificate', 'dnsTlsCertificate']) {
     if (fields.includes(`${prefix}Password`) && !fields.includes(`${prefix}Path`)) {
@@ -572,11 +579,16 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
       });
       if (exists) throw new ToolError('CONFLICT', 'A scope with this name already exists', 'Supply the exact selected baseline to modify it, or choose an unused scope name', 1);
     } else {
-      baseline = await baselineRead(contract, profile, token, parameters, baselineFields).catch(error => {
+      const response = await baselineResponse(contract, profile, token, parameters).catch(error => {
         if (contract.id === 'OP-092' && error instanceof ToolError && error.code === 'UPSTREAM_ERROR' && /not found/i.test(error.message)) throw new ToolError(error.code, error.message, 'To create a scope omit the baseline and supply name, startingAddress, endingAddress and subnetMask', 1);
         throw error;
       });
+      baseline = selectBaseline(contract, parameters, baselineFields, response);
       if (canonical(baseline.selected) !== canonical(selectedValues(baselineInput!, contract.id === 'OP-092'))) throw new ToolError('CONFLICT', 'Selected baseline changed after preview', 'Read the selected values and preview a new explicit replacement', 1);
+      if (contract.id === 'OP-092' && Object.hasOwn(parameters, 'dnsServers') && parameters.useThisDnsServer === undefined) {
+        if (typeof response.useThisDnsServer !== 'boolean') throw new ToolError('UPSTREAM_INVALID', 'Selected scope DNS mode is missing or invalid', 'Check the selected scope and server API version', 1);
+        if (response.useThisDnsServer) usage('dnsServers is ignored in the current mode. Set useThisDnsServer to false and include its current value in the baseline');
+      }
     }
     const selected = selectedValues(Object.fromEntries(baselineFields.map(key => [key, parameters[key]])), contract.id === 'OP-092');
     if (['OP-034', 'OP-113'].includes(contract.id) && Array.isArray(selected.groupPermissions)) {

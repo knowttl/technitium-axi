@@ -100,7 +100,9 @@ export async function dhcpJourney({ task, directory, env, run, executable, vendo
           scope.reservedLeases = scope.reservedLeases.filter(row => row.hardwareAddress !== lease!.hardwareAddress);
         }
       } else if (id === '092') {
-        for (const [key, raw] of Object.entries(p).filter(([key]) => !['name', 'newName'].includes(key))) {
+        if (p.useThisDnsServer !== undefined) scope.useThisDnsServer = p.useThisDnsServer === 'true';
+        for (const [key, raw] of Object.entries(p).filter(([key]) => !['name', 'newName', 'useThisDnsServer'].includes(key))) {
+          if (key === 'dnsServers' && scope.useThisDnsServer === true) continue;
           const field = matrix.dhcp[key as keyof typeof matrix.dhcp]! as { type: string; columns?: string[] };
           let value: unknown = raw;
           if (field.type === 'boolean') value = raw === 'true';
@@ -256,6 +258,26 @@ export async function dhcpJourney({ task, directory, env, run, executable, vendo
       const absentError = await failure('UPSTREAM_ERROR', command, absent, ['--execute', '--confirm', (await success(command, absent)).preview.digest]);
       assert.match(absentError.help[0]!, /omit the baseline/);
       assert.ok(!scopes.some(row => row.name === 'absent'));
+      await reset();
+      expectedWire = { name: 'lab', useThisDnsServer: 'true' };
+      await execute(command, { parameters: { name: 'lab', useThisDnsServer: true }, baseline: { useThisDnsServer: false } });
+      const before = await read('dhcp scope get', ['--name', 'lab']);
+      const beforeFile = await readFile(scopeFile, 'utf8');
+      const dnsPatch = { parameters: { name: 'lab', dnsServers: ['192.0.2.2'], leaseTimeDays: 2 },
+        baseline: { dnsServers: before.dnsServers, leaseTimeDays: 7 } };
+      expectedWire = { name: 'lab', dnsServers: '192.0.2.2', leaseTimeDays: '2' };
+      const dnsPreview = await success(command, dnsPatch);
+      const writesBefore = vendors.traces.filter(trace => trace.path === '/api/dhcp/scopes/set').length;
+      const dnsError = await failure('USAGE', command, dnsPatch, ['--execute', '--confirm', dnsPreview.preview.digest]);
+      assert.match(dnsError.error.message, /useThisDnsServer/);
+      assert.equal(vendors.traces.filter(trace => trace.path === '/api/dhcp/scopes/set').length, writesBefore);
+      assert.deepEqual(await read('dhcp scope get', ['--name', 'lab']), before);
+      assert.equal(await readFile(scopeFile, 'utf8'), beforeFile);
+      expectedWire = { ...expectedWire, useThisDnsServer: 'false' };
+      await execute(command, { parameters: { ...dnsPatch.parameters, useThisDnsServer: false },
+        baseline: { ...dnsPatch.baseline, useThisDnsServer: true } });
+      assert.deepEqual(await read('dhcp scope get', ['--name', 'lab']),
+        { ...before, useThisDnsServer: false, dnsServers: ['192.0.2.2'], leaseTimeDays: 2 });
     } else if (id === '093') {
       await failure('CONFLICT', command, { parameters: { name: 'lab', hardwareAddress: '00-11-22-33-44-77', ipAddress: '192.0.2.21' } },
         ['--execute', '--confirm', (await success(command, { parameters: { name: 'lab', hardwareAddress: '00-11-22-33-44-77', ipAddress: '192.0.2.21' } })).preview.digest]);
