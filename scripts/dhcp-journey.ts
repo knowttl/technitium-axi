@@ -33,6 +33,7 @@ const mac = '00-11-22-33-44-55';
 const reservation = { hostName: null, hardwareAddress: mac, address: '192.0.2.20', comments: null };
 const decoy = { hostName: 'keep', hardwareAddress: '00-11-22-33-44-66', address: '192.0.2.21', comments: 'keep' };
 const normalizeMac = (value: string) => value.replace(/:/g, '-').toUpperCase();
+const reservationComment = 'desk|west\nsecond line';
 
 export async function dhcpJourney(
   { task, directory, env, run, executable, vendors, config, token, configure, success, failure, execute, invoke }:
@@ -54,7 +55,8 @@ export async function dhcpJourney(
       scopes = [
         { ...structuredClone(seeds.responses['OP-091']), name: 'lab', enabled: id === '096', startingAddress: '192.0.2.10', endingAddress: '192.0.2.100',
           subnetMask: '255.255.255.0', networkAddress: '192.0.2.0', broadcastAddress: '192.0.2.255', pingCheckEnabled: true,
-          reservedLeases: [structuredClone(decoy)], exclusions: [{ startingAddress: '192.0.2.90', endingAddress: '192.0.2.95' }] },
+          reservedLeases: [id === '093' ? { ...decoy, hardwareAddress: '001122334466' } : structuredClone(decoy)],
+          exclusions: [{ startingAddress: '192.0.2.90', endingAddress: '192.0.2.95' }] },
         { name: 'keep', enabled: id === '096', startingAddress: '198.51.100.10', endingAddress: '198.51.100.100', subnetMask: '255.255.255.0',
           networkAddress: '198.51.100.0', broadcastAddress: '198.51.100.255', reservedLeases: [], genericOptions: [] },
       ];
@@ -107,7 +109,9 @@ export async function dhcpJourney(
           scope.startingAddress = p.startingAddress!;
           return { body: { status: 'error', errorMessage: 'Lease time in days cannot exceed 999' } };
         }
-        for (const [key, raw] of Object.entries(p).filter(([key]) => !['name', 'newName'].includes(key))) {
+        if (p.useThisDnsServer !== undefined) scope.useThisDnsServer = p.useThisDnsServer === 'true';
+        for (const [key, raw] of Object.entries(p).filter(([key]) => !['name', 'newName', 'useThisDnsServer'].includes(key))) {
+          if (key === 'dnsServers' && scope.useThisDnsServer === true) continue;
           const field = matrix.dhcp[key as keyof typeof matrix.dhcp]! as { type: string; columns?: string[] };
           let value: unknown = raw;
           if (field.type === 'boolean') value = raw === 'true';
@@ -146,7 +150,7 @@ export async function dhcpJourney(
     const parameters: Record<string, unknown> = { name: 'lab', ...(id < '090' ? { clientIdentifier: '1-001122334455' }
       : id === '092' ? { newName: 'lab-new', leaseTimeDays: 1, leaseTimeHours: 2, leaseTimeMinutes: 0, pingCheckEnabled: false,
         genericOptions: [{ code: 150, value: 'c0000214' }], staticRoutes: [{ destination: '198.51.100.0', subnetMask: '255.255.255.0', router: '192.0.2.1' }] }
-        : id === '093' ? { hardwareAddress: mac, ipAddress: '192.0.2.20', hostName: 'workstation', comments: 'owned' }
+        : id === '093' ? { hardwareAddress: mac, ipAddress: '192.0.2.20', hostName: 'workstation', comments: reservationComment }
           : id === '094' ? { hardwareAddress: mac } : {}) };
     const input = { parameters, ...(id === '092' ? { baseline: { newName: 'lab', leaseTimeDays: 7, leaseTimeHours: 0, leaseTimeMinutes: 0,
       pingCheckEnabled: true, genericOptions: beforeScopes[0]!.genericOptions, staticRoutes: beforeScopes[0]!.staticRoutes } } : {}) };
@@ -168,7 +172,7 @@ export async function dhcpJourney(
       Object.assign(expectedScopes[0]!,  patch, { name: newName, genericOptions: [{ code: 150, value: 'C0:00:02:14' }] });
       expectedLeases[0]!.scope = newName as string;
     }
-    if (id === '093') expectedScopes[0]!.reservedLeases.unshift({ ...reservation, hostName: 'workstation', comments: 'owned' });
+    if (id === '093') expectedScopes[0]!.reservedLeases.unshift({ ...reservation, hostName: 'workstation', comments: reservationComment });
     if (id === '094') expectedScopes[0]!.reservedLeases.shift();
     if (['095', '096'].includes(id)) expectedScopes[0]!.enabled = id === '095';
     if (id === '097') { expectedScopes.shift(); expectedLeases.shift(); await assert.rejects(stat(scopeFile), { code: 'ENOENT' }); }
@@ -319,10 +323,39 @@ export async function dhcpJourney(
       const absentError = await failure('UPSTREAM_ERROR', command, absent, ['--execute', '--confirm', (await success(command, absent)).preview.digest]);
       assert.match(absentError.help[0]!, /omit the baseline/);
       assert.ok(!scopes.some(row => row.name === 'absent'));
+      await reset();
+      expectedWire = { name: 'lab', useThisDnsServer: 'true' };
+      await execute(command, { parameters: { name: 'lab', useThisDnsServer: true }, baseline: { useThisDnsServer: false } });
+      const before = await read('dhcp scope get', ['--name', 'lab']);
+      const beforeFile = await readFile(scopeFile, 'utf8');
+      const dnsPatch = { parameters: { name: 'lab', dnsServers: ['192.0.2.2'], leaseTimeDays: 2 },
+        baseline: { dnsServers: before.dnsServers, leaseTimeDays: 7 } };
+      expectedWire = { name: 'lab', dnsServers: '192.0.2.2', leaseTimeDays: '2' };
+      const dnsPreview = await success(command, dnsPatch);
+      const writesBefore = vendors.traces.filter(trace => trace.path === '/api/dhcp/scopes/set').length;
+      const dnsError = await failure('USAGE', command, dnsPatch, ['--execute', '--confirm', dnsPreview.preview.digest]);
+      assert.match(dnsError.error.message, /useThisDnsServer/);
+      assert.equal(vendors.traces.filter(trace => trace.path === '/api/dhcp/scopes/set').length, writesBefore);
+      assert.deepEqual(await read('dhcp scope get', ['--name', 'lab']), before);
+      assert.equal(await readFile(scopeFile, 'utf8'), beforeFile);
+      expectedWire = { ...expectedWire, useThisDnsServer: 'false' };
+      await execute(command, { parameters: { ...dnsPatch.parameters, useThisDnsServer: false },
+        baseline: { ...dnsPatch.baseline, useThisDnsServer: true } });
+      assert.deepEqual(await read('dhcp scope get', ['--name', 'lab']),
+        { ...before, useThisDnsServer: false, dnsServers: ['192.0.2.2'], leaseTimeDays: 2 });
     } else if (id === '093') {
-      await failure('CONFLICT', command, { parameters: { name: 'lab', hardwareAddress: '00-11-22-33-44-77', ipAddress: '192.0.2.21' } },
-        ['--execute', '--confirm', (await success(command, { parameters: { name: 'lab', hardwareAddress: '00-11-22-33-44-77', ipAddress: '192.0.2.21' } })).preview.digest]);
-      assert.deepEqual((await read('dhcp scope get', ['--name', 'lab'])).reservedLeases, expectedScopes[0]!.reservedLeases);
+      const second = { name: 'lab', hardwareAddress: '00-11-22-33-44-77', ipAddress: '192.0.2.22' };
+      expectedWire = second;
+      await execute(command, { parameters: second });
+      for (const collision of [{ hardwareAddress: '00-11-22-33-44-88', ipAddress: '192.0.2.21' },
+        { hardwareAddress: '00:11:22:33:44:66', ipAddress: '192.0.2.23' }]) {
+        const conflict = { parameters: { name: 'lab', ...collision } };
+        await failure('CONFLICT', command, conflict, ['--execute', '--confirm', (await success(command, conflict)).preview.digest]);
+      }
+      assert.deepEqual((await read('dhcp scope get', ['--name', 'lab'])).reservedLeases, [
+        ...expectedScopes[0]!.reservedLeases,
+        { hardwareAddress: second.hardwareAddress, address: second.ipAddress, hostName: null, comments: null },
+      ]);
     } else {
       const missing = { parameters: { ...parameters, name: 'absent' } };
       expectedWire = Object.fromEntries(Object.entries(missing.parameters).map(([key, value]) => [key, String(value)]));
