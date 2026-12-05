@@ -579,8 +579,11 @@
       "scenarios": [
         {
           "name": "missing section view",
-          "httpStatus": 403,
-          "error": "PERMISSION_DENIED"
+          "errorEnvelope": {
+            "server": "dns-alpha.example.test",
+            "status": "error",
+            "errorMessage": "Access was denied."
+          }
         }
       ]
     },
@@ -943,9 +946,10 @@
       "scenarios": [
         {
           "name": "unsigned zone",
-          "patch": {
-            "dnssecStatus": "Unsigned",
-            "dsRecords": []
+          "errorEnvelope": {
+            "server": "dns-alpha.example.test",
+            "status": "error",
+            "errorMessage": "The zone must be signed with DNSSEC."
           }
         }
       ]
@@ -2319,13 +2323,22 @@
       "scenarios": [
         {
           "name": "denied user read",
-          "httpStatus": 403,
-          "error": "PERMISSION_DENIED"
+          "errorEnvelope": {
+            "server": "dns-alpha.example.test",
+            "status": "error",
+            "errorMessage": "Access was denied."
+          }
         },
         {
           "name": "nonexistent user",
-          "httpStatus": 404,
-          "error": "UNSUPPORTED_OPERATION"
+          "inputs": {
+            "user": "missing-user"
+          },
+          "errorEnvelope": {
+            "server": "dns-alpha.example.test",
+            "status": "error",
+            "errorMessage": "No such user exists: missing-user"
+          }
         },
         {
           "name": "session without User-Agent",
