@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { isIP } from 'node:net';
 import { toASCII } from 'tr46';
-import { readOnly, storeSession, removeSession } from './credentials.js';
+import { lockCredentialStore, readOnly } from './credentials.js';
 import type { Profile } from './credentials.js';
 import { ToolError } from './errors.js';
 import { PrivateFiles } from './private-file.js';
@@ -611,6 +611,7 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
     if (typeof baseline.preserved.proxyPassword === 'string') redactor.add(baseline.preserved.proxyPassword);
     Object.assign(parameters, baseline.preserved);
   }
+  await using credentialStore = ['OP-002', 'OP-005'].includes(contract.id) ? await lockCredentialStore() : undefined;
   if (mutating) {
     try { await files.create(path, JSON.stringify({ auditId, digest, operation: capability, state: 'intent', postconditionHash: expected, resyncSerial, clusterBefore })); }
     catch (error) {
@@ -675,9 +676,9 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
       if (typeof value.username !== 'string' || value.username.toLowerCase() !== profile.username?.toLowerCase()
         || typeof value.token !== 'string' || !object(value.info) || !object(value.info.permissions)) throw new Error('Issued identity does not match the selected profile');
       if (Object.values(value.info.permissions).some(permission => !object(permission) || Object.values(permission).some(flag => typeof flag !== 'boolean'))) throw new Error('Invalid permission response');
-      await storeSession(identity, profile, value.token);
+      await credentialStore!.storeSession(identity, profile, value.token);
     }
-    const localRemoved = contract.id === 'OP-005' ? await removeSession(identity, profile, token) : undefined;
+    const localRemoved = contract.id === 'OP-005' ? await credentialStore!.removeSession(identity, profile, token) : undefined;
     if (contract.id === 'OP-080' && expectedState && Array.isArray(parameters.tsigKeys) && parameters.tsigKeys.some(row => row.sharedSecret === '')) {
       if (!object(value.response)) throw new Error('Generated TSIG keys are unavailable');
       const returned = baselineValue('tsigKeys', value.response.tsigKeys);
@@ -719,7 +720,7 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
       ...(profile.tokenKind === 'single-use' ? { credential: 'consumed' } : {}) } };
   } catch (error) {
     if (contract.id === 'OP-005') {
-      const localRemoved = await removeSession(identity, profile, token);
+      const localRemoved = await credentialStore!.removeSession(identity, profile, token);
       await files.write(path, JSON.stringify({ auditId, digest, operation: capability, state: 'revoke-failed', localRemoved }));
       return { bytes: Buffer.alloc(0), projection: { status: 'revoke-failed', operation: capability, auditId, revoked: false, localRemoved } };
     }

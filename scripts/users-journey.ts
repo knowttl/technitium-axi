@@ -1,6 +1,6 @@
 import type { JourneyContext } from './journey-types.ts';
 import assert from 'node:assert/strict';
-import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { request } from 'node:https';
 import { createServer, type Socket } from 'node:net';
@@ -98,6 +98,26 @@ export async function usersJourney({ task, temporary, env, run, executable, vend
     if (id === '013') Object.assign(account, { displayName: p.displayName, sessionTimeoutSeconds: Number(p.sessionTimeoutSeconds) });
     return { body: { status: 'ok', response: {} } };
   });
+  if (task === 'B5.01') {
+    const bin = join(directory, 'lock-preflight-bin');
+    await mkdir(bin);
+    await symlink(process.execPath, join(bin, 'node'));
+    const outcomes = [];
+    for (const lockFailure of ['missing', 'rejected']) {
+      if (lockFailure === 'rejected') await writeFile(join(bin, 'flock'), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+      for (const [command, parameters] of [['auth login', operations[0]![3]], ['auth logout', {}]] as const) {
+        vendors.tokens.set('alpha', token);
+        const preview = await success(command, parameters, [], { PATH: bin });
+        const before = vendors.traces.length;
+        const result = await invoke(command, parameters, ['--execute', '--confirm', preview.preview.digest], { PATH: bin });
+        outcomes.push({ lockFailure, command, error: result.value.error?.code, requests: vendors.traces.slice(before).map(trace => trace.path) });
+      }
+    }
+    assert.deepEqual(outcomes, ['missing', 'rejected'].flatMap(lockFailure => ['auth login', 'auth logout'].map(command => ({
+      lockFailure, command, error: 'CREDENTIAL_STORE_UNAVAILABLE', requests: [],
+    }))), 'Credential lock setup failures must prevent login and logout dispatch');
+    vendors.tokens.set('alpha', token);
+  }
   if (['B5.02', 'B5.OP-116', 'B5.OP-117'].includes(task)) {
     let permission: boolean | string | undefined = true;
     let primary = false;

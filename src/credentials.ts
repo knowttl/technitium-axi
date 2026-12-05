@@ -46,24 +46,24 @@ async function storedCredentials(path = statePath()): Promise<Record<string, { b
   }
 }
 
-export async function storeSession(name: string, profile: Profile, token: string): Promise<void> {
+export async function lockCredentialStore() {
   const path = statePath();
-  await files.withLock(`${path}.lock`, async () => {
-    const stored = await storedCredentials(path);
-    stored[name] = { binding: binding(profile), token };
-    await files.write(path, JSON.stringify(stored));
-  });
-}
-
-export async function removeSession(name: string, profile: Profile, token: string): Promise<boolean> {
-  const path = statePath();
-  return files.withLock(`${path}.lock`, async () => {
-    const stored = await storedCredentials(path);
-    if (!stored[name] || stored[name].token !== token || JSON.stringify(stored[name].binding) !== JSON.stringify(binding(profile))) return false;
-    delete stored[name];
-    await files.write(path, JSON.stringify(stored));
-    return true;
-  });
+  const lock = await files.lock(`${path}.lock`);
+  return {
+    async storeSession(name: string, profile: Profile, token: string): Promise<void> {
+      const stored = await storedCredentials(path);
+      stored[name] = { binding: binding(profile), token };
+      await files.write(path, JSON.stringify(stored));
+    },
+    async removeSession(name: string, profile: Profile, token: string): Promise<boolean> {
+      const stored = await storedCredentials(path);
+      if (!stored[name] || stored[name].token !== token || JSON.stringify(stored[name].binding) !== JSON.stringify(binding(profile))) return false;
+      delete stored[name];
+      await files.write(path, JSON.stringify(stored));
+      return true;
+    },
+    [Symbol.asyncDispose]: () => lock[Symbol.asyncDispose](),
+  };
 }
 
 export async function acquisitionKey(): Promise<string> {

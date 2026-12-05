@@ -76,7 +76,7 @@ export class PrivateFiles {
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
   }
 
-  async withLock<T>(path: string, update: () => Promise<T>): Promise<T> {
+  async lock(path: string): Promise<AsyncDisposable> {
     await this.destination(path);
     const handle = await open(path, constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
     try {
@@ -88,8 +88,11 @@ export class PrivateFiles {
         child.once('error', lockFailed);
         child.once('exit', code => code === 0 ? resolve() : lockFailed());
       });
-      return await update();
-    } finally { await handle.close(); }
+      return handle;
+    } catch (error) {
+      await handle.close();
+      throw error;
+    }
   }
 
   async write(path: string, bytes: string | Uint8Array): Promise<void> {
