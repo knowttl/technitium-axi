@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.1.2](https://github.com/knowttl/technitium-axi/compare/technitium-axi-v0.1.1...technitium-axi-v0.1.2) (2026-12-05)
+
+
+### Bug Fixes
+
+* advertise only applicable read controls ([#85](https://github.com/knowttl/technitium-axi/issues/85)) ([047dd4b](https://github.com/knowttl/technitium-axi/commit/047dd4bc2c99dc75077be906c39524fdecc023b3))
+* match explicit login usernames case-insensitively ([#88](https://github.com/knowttl/technitium-axi/issues/88)) ([507ef93](https://github.com/knowttl/technitium-axi/commit/507ef93469167b8e0d8d7f40f3263f60a1084738))
+* normalize cluster lifecycle postconditions ([#86](https://github.com/knowttl/technitium-axi/issues/86)) ([bd358a5](https://github.com/knowttl/technitium-axi/commit/bd358a5eb7b69d1657fdbf5a6ccbaa617cf5d668))
+* preserve IPv6 scopes in zone option normalization ([#89](https://github.com/knowttl/technitium-axi/issues/89)) ([7189f08](https://github.com/knowttl/technitium-axi/commit/7189f089f83393ec36363d389d50506ec7bdbf17))
+* read only apex records for resync verification ([#83](https://github.com/knowttl/technitium-axi/issues/83)) ([66ddecc](https://github.com/knowttl/technitium-axi/commit/66ddecc78df4947abffdf61f67f060649fbd9630))
+* serialize credential store updates ([#91](https://github.com/knowttl/technitium-axi/issues/91)) ([6bf495b](https://github.com/knowttl/technitium-axi/commit/6bf495be17c646a7ffabbf374237abd4067de380))
+* validate DHCP scope changes before dispatch ([#93](https://github.com/knowttl/technitium-axi/issues/93)) ([321af15](https://github.com/knowttl/technitium-axi/commit/321af15bc7e59b4b0c53a8504313da39ed961724))
+
+
+### Performance Improvements
+
+* make generated credential validator zero-Ajv and stale-checked ([#82](https://github.com/knowttl/technitium-axi/issues/82)) ([8c32ed7](https://github.com/knowttl/technitium-axi/commit/8c32ed75784973e625f639ebdeb95bf4fb2519a6))
+* reuse packed CLI archives across offline journeys ([#75](https://github.com/knowttl/technitium-axi/issues/75)) ([932d1ab](https://github.com/knowttl/technitium-axi/commit/932d1ab4f6e0e18c1dc74264b990c5e52dc0c118))
+* run offline journeys concurrently and make check:generated self-contained ([#77](https://github.com/knowttl/technitium-axi/issues/77)) ([ca6bbff](https://github.com/knowttl/technitium-axi/commit/ca6bbff7131123e7d1ea00a5b7b8521df6116ca9))
+* speed up test suite without shared Node compile cache ([#81](https://github.com/knowttl/technitium-axi/issues/81)) ([402653c](https://github.com/knowttl/technitium-axi/commit/402653cd4626056b75bd9dce5a349872d9696adb))
+
 ## [0.1.1](https://github.com/knowttl/technitium-axi/compare/technitium-axi-v0.1.0...technitium-axi-v0.1.1) (2026-11-03)
 
 
