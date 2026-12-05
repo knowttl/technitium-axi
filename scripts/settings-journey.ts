@@ -12,7 +12,34 @@ interface Settings extends Record<string, unknown> {
   proxy: Record<string, unknown> | null; tsigKeys: { keyName: string; sharedSecret: string; algorithmName: string }[];
   blockListUrls: string[]; forwarders: string[] | null;
 }
-interface Field { type: string; columns?: string[] }
+type Setting = typeof matrix.settings[number];
+const vendorSettings = new Map(matrix.settings.map(row => [row.parameter, row]));
+
+function decodeSetting(key: string, raw: unknown, json: boolean): unknown {
+  if (json) return raw;
+  const field = vendorSettings.get(key)!;
+  const value = raw as string;
+  if (field.type === 'boolean') return value === 'true';
+  if (field.type === 'integer') return Number(value);
+  if (field.type === 'list' || field.type === 'ports') {
+    const items = value === '' ? [] : value.split(',');
+    return field.type === 'ports' ? items.map(Number) : items;
+  }
+  const { columns } = field;
+  if (!columns) return value;
+  const cells = value === '' ? [] : value.split('|');
+  const rows = [];
+  for (let i = 0; i < cells.length; i += columns.length) {
+    rows.push(Object.fromEntries(columns.map((column, j) => [column, key === 'tsigKeys' ? cells[i + j] : Number(cells[i + j])])));
+  }
+  return rows;
+}
+
+function expectedFormValue(row: Setting, value: unknown): string {
+  const { columns } = row;
+  if (columns) return (value as Record<string, unknown>[]).flatMap(item => columns.map(column => item[column])).join('|');
+  return Array.isArray(value) ? value.join(',') : String(value);
+}
 
 export const settingsTasks = ['B4.01', 'B4.02', 'B4.03', 'B4.OP-080', 'B4.OP-082', 'B4.OP-083', 'B4.OP-136', 'B4.OP-137'];
 const hash = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
@@ -22,8 +49,8 @@ export async function settingsJourney({ task, directory, env, run, executable, v
   if (['B4.01', 'B4.OP-080', 'B4.03'].includes(task)) {
     await configure(['OP-080']);
     const inventory = JSON.parse((await run(executable, ['inventory', '--json'], { env })).stdout);
-    const fields: Record<string, Field> = inventory.commands.find((row: { operation: string }) => row.operation === 'OP-080').input.configuration;
-    assert.deepEqual(Object.keys(fields).sort(), matrix.settings.map(row => row.parameter).sort());
+    const inventorySettings = inventory.commands.find((row: { operation: string }) => row.operation === 'OP-080').input.configuration;
+    assert.deepEqual(Object.keys(inventorySettings).sort(), matrix.settings.map(row => row.parameter).sort());
     assert.deepEqual(inventory.dhcpFields, matrix.dhcp);
     let state: Settings;
     let drop = false;
@@ -48,18 +75,7 @@ export async function settingsJourney({ task, directory, env, run, executable, v
       assert.ok(!Object.hasOwn(data, 'token'));
       writes++;
       for (const [key, raw] of Object.entries(data)) {
-        const field = fields[key];
-        let value = raw;
-        if (!json) {
-          if (field!.type === 'boolean') value = raw === 'true';
-          else if (field!.type === 'integer') value = Number(raw);
-          else if (field!.type === 'list' || field!.type === 'ports') value = raw === '' ? [] : (raw as string).split(',').map(item => field!.type === 'ports' ? Number(item) : item);
-          else if (field!.type === 'rows') {
-            const cells = raw === '' ? [] : (raw as string).split('|');
-            value = [];
-            for (let i = 0; i < cells.length; i += field!.columns!.length) (value as Record<string, unknown>[]).push(Object.fromEntries(field!.columns!.map((column, j) => [column, key.startsWith('qpm') ? Number(cells[i + j]) : cells[i + j]])));
-          }
-        }
+        let value = decodeSetting(key, raw, json);
         if (key === 'tsigKeys') value = (value as { keyName: string; sharedSecret: string }[]).map(row => ({ ...row, keyName: row.keyName.toLowerCase().replace(/\.$/, ''), sharedSecret: row.sharedSecret || secret }));
         setField(key, value);
         if (reject) return { body: { status: 'error', response: state } };
@@ -100,6 +116,7 @@ export async function settingsJourney({ task, directory, env, run, executable, v
             writes: { allowWrites: true, operations: ['OP-080'] },
           } } }), { mode: 0o600 });
           let workerState: Settings = initial();
+          let expectedWire: { parameter: string; contentType: string; value: unknown };
           const setWorkerField = (key: string, value: unknown) => {
             if (['webServiceTlsCertificatePassword', 'dnsTlsCertificatePassword'].includes(key)) value = '************';
             if (key.startsWith('proxy')) workerState.proxy![key === 'proxyBypass' ? 'bypass' : key.slice(5).toLowerCase()] = value;
@@ -113,19 +130,10 @@ export async function settingsJourney({ task, directory, env, run, executable, v
             const json = incoming.headers['content-type'] === 'application/json';
             const data = json ? JSON.parse(bytes.toString()) : Object.fromEntries(new URLSearchParams(bytes.toString()));
             assert.ok(!Object.hasOwn(data, 'token'));
+            assert.equal(incoming.headers['content-type'], expectedWire.contentType, expectedWire.parameter);
+            assert.deepEqual(data[expectedWire.parameter], expectedWire.value, `${expectedWire.parameter} vendor request`);
             for (const [key, raw] of Object.entries(data)) {
-              const field = fields[key];
-              let value = raw;
-              if (!json) {
-                if (field!.type === 'boolean') value = raw === 'true';
-                else if (field!.type === 'integer') value = Number(raw);
-                else if (field!.type === 'list' || field!.type === 'ports') value = raw === '' ? [] : (raw as string).split(',').map(item => field!.type === 'ports' ? Number(item) : item);
-                else if (field!.type === 'rows') {
-                  const cells = raw === '' ? [] : (raw as string).split('|');
-                  value = [];
-                  for (let i = 0; i < cells.length; i += field!.columns!.length) (value as Record<string, unknown>[]).push(Object.fromEntries(field!.columns!.map((column, j) => [column, key.startsWith('qpm') ? Number(cells[i + j]) : cells[i + j]])));
-                }
-              }
+              let value = decodeSetting(key, raw, json);
               if (key === 'tsigKeys') value = (value as { keyName: string; sharedSecret: string }[]).map(row => ({ ...row, keyName: row.keyName.toLowerCase().replace(/\.$/, ''), sharedSecret: row.sharedSecret || secret }));
               setWorkerField(key, value);
             }
@@ -149,9 +157,11 @@ export async function settingsJourney({ task, directory, env, run, executable, v
             setWorkerField(row.parameter, resolveValue(row.seed));
             const before = structuredClone(workerState);
             const input = { parameters: { [row.parameter]: row.changed }, baseline: { [row.parameter]: row.seed }, encoding };
+            const expected = resolveValue(row.changed);
+            expectedWire = { parameter: row.parameter, contentType: encoding === 'json' ? 'application/json' : 'application/x-www-form-urlencoded',
+              value: encoding === 'json' ? expected : expectedFormValue(row, expected) };
             const preview = await workerCall(input);
             await workerCall(input, ['--execute', '--confirm', preview.preview.digest]);
-            const expected = resolveValue(row.changed);
             assert.deepEqual(getWorkerField(row.parameter), row.parameter === 'tsigKeys' ? (expected as { keyName: string }[]).map(item => ({ ...item, keyName: item.keyName.toLowerCase().replace(/\.$/, '') })) : row.parameter.endsWith('CertificatePassword') ? '************' : expected, row.parameter);
             const complement = structuredClone(workerState);
             if (row.parameter.startsWith('proxy')) {
@@ -211,9 +221,7 @@ export async function settingsJourney({ task, directory, env, run, executable, v
       const data = json ? JSON.parse(bytes.toString()) : Object.fromEntries(new URLSearchParams(bytes.toString()));
       writes++;
       for (const [key, raw] of Object.entries(data)) {
-        let value = raw;
-        if (fields[key]!.type === 'list') value = json ? raw : raw === '' ? [] : (raw as string).split(',');
-        if (fields[key]!.type === 'integer' && !json) value = Number(raw);
+        let value = decodeSetting(key, raw, json);
         if (key === 'dnsServerDomain') value = (value as string).replace(/\.+$/, '').toLowerCase();
         if (key === 'dnsServerLocalEndPoints' && (value as unknown[]).length === 0) value = ['0.0.0.0:53', '[::]:53'];
         if (key === 'webServiceLocalAddresses' && (value as unknown[]).length === 0) value = ['0.0.0.0', '[::]'];
@@ -221,11 +229,6 @@ export async function settingsJourney({ task, directory, env, run, executable, v
         if (key === 'webServiceCspFrameAncestorsHeader' && value === '') value = "'none'";
         if (key === 'forwarderProtocol' && value === 'HttpsJson') value = 'Https';
         if (key === 'tsigKeys') {
-          if (!json) {
-            const cells = raw === '' ? [] : (raw as string).split('|');
-            value = [];
-            for (let i = 0; i < cells.length; i += 3) (value as Record<string, unknown>[]).push({ keyName: cells[i], sharedSecret: cells[i + 1], algorithmName: cells[i + 2] });
-          }
           value = (value as { keyName: string; sharedSecret: string }[]).map(row => ({ ...row, keyName: row.keyName === 'BÜCHER.Example.' ? 'xn--bcher-kva.example' : row.keyName }));
         }
         const normalizationCase = normalizationCases.find(([field, requested]) => field === key && JSON.stringify(requested) === JSON.stringify(value));
@@ -479,30 +482,29 @@ export async function settingsJourney({ task, directory, env, run, executable, v
     await configure([id.slice(3)]);
     let logs = ['2024-01-01', '2024-01-02'];
     let revision = 1;
-    let now = Date.parse('2024-01-01T00:00:00Z');
-    let until: number | undefined;
+    let input = { parameters };
     let calls = 0;
     let fault = false;
     vendors.responders.set(path!, (incoming, bytes) => {
       assert.equal(incoming.headers.authorization, `Bearer ${token}`);
-      assert.deepEqual(Object.fromEntries(new URLSearchParams(bytes.toString())), Object.fromEntries(Object.entries(parameters).map(([key, value]) => [key, String(value)])));
+      assert.deepEqual(Object.fromEntries(new URLSearchParams(bytes.toString())), Object.fromEntries(Object.entries(input.parameters).map(([key, value]) => [key, String(value)])));
       calls++;
       if (fault) return { body: { status: 'error' } };
       if (id === 'B4.OP-082') revision = 2;
-      if (id === 'B4.OP-083') until = now + parameters!.minutes! * 60000;
       if (id === 'B4.OP-136') logs = logs.filter(log => log !== parameters!.log);
       if (id === 'B4.OP-137') logs = [];
-      return { body: { status: 'ok', response: until ? { temporaryDisableBlockingTill: new Date(until).toISOString() } : {} } };
+      const { minutes } = input.parameters;
+      const response = minutes === undefined ? {} : { temporaryDisableBlockingTill: new Date(Date.UTC(2024, 0, 1, 0, minutes)).toISOString() };
+      return { body: { status: 'ok', response } };
     });
-    const input = { parameters };
     const result = await execute(command!, input);
     assert.equal(calls, 1);
     if (id === 'B4.OP-082') assert.equal(revision, 2);
     if (id === 'B4.OP-083') {
       assert.equal((result.response as { temporaryDisableBlockingTill: string }).temporaryDisableBlockingTill, '2024-01-01T00:05:00.000Z');
-      assert.equal(now < until!, true);
-      now = until!;
-      assert.equal(now < until!, false);
+      input = { parameters: { minutes: 10 } };
+      const extended = await execute(command!, input);
+      assert.equal((extended.response as { temporaryDisableBlockingTill: string }).temporaryDisableBlockingTill, '2024-01-01T00:10:00.000Z');
       await failure('USAGE', command!, { parameters: { minutes: 0 } });
     }
     if (id === 'B4.OP-136') assert.deepEqual(logs, ['2024-01-02']);
@@ -511,7 +513,7 @@ export async function settingsJourney({ task, directory, env, run, executable, v
     const preview = await success(command!, input);
     await failure('UPSTREAM_ERROR', command!, input, ['--execute', '--confirm', preview.preview.digest]);
     await failure('REPLAY_DENIED', command!, input, ['--execute', '--confirm', preview.preview.digest]);
-    assert.equal(calls, 2);
+    assert.equal(calls, id === 'B4.OP-083' ? 3 : 2);
   }
   for (const stateRoot of stateRoots) {
     const journal = join(stateRoot, 'technitium-axi', 'writes.log.d');

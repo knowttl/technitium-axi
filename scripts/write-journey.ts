@@ -94,7 +94,7 @@ export async function writeJourney({ task, temporary, env, run, executable, vend
     return [`native:${task}:write-behavior`];
   }
   if (dhcpTasks.includes(task)) {
-    await dhcpJourney({ task, directory, env, run, executable, vendors, config, token, configure, success, failure, execute });
+    await dhcpJourney({ task, directory, env, run, executable, vendors, config, token, configure, success, failure, execute, invoke });
     return [`native:${task}:write-behavior`];
   }
   if (settingsTasks.includes(task)) {
@@ -289,7 +289,7 @@ export async function writeJourney({ task, temporary, env, run, executable, vend
       command: string; grant: string; get: string; set: string;
       target: { zone?: string; group?: string };
       before: Record<string, unknown>; baseline: Record<string, unknown>; parameters: Record<string, unknown>;
-      after: Record<string, unknown>; form: Record<string, string>;
+      after: Record<string, unknown>; form: Record<string, string>; diverged?: Record<string, unknown>;
     }[] = [
       ...[
         { group: 'Administrators', members: [], after: ['planner'] },
@@ -301,10 +301,18 @@ export async function writeJourney({ task, temporary, env, run, executable, vend
       { command: 'admin group set', grant: 'OP-109', get: '/api/admin/groups/get', set: '/api/admin/groups/set', target: { group: 'Operators' },
         before: { name: 'Operators', members: ['old'] }, baseline: { members: ['OLD'] }, parameters: { members: ['BOB', 'alice'] },
         after: { name: 'Operators', members: ['alice', 'bob'] }, form: { members: 'BOB,alice' } },
+      { command: 'zone options set', grant: 'OP-032', get: '/api/zones/options/get', set: '/api/zones/options/set', target: { zone: 'catalog.test' },
+        before: { notifyNameServers: ['fe80::1%3'], notifySecondaryCatalogsNameServers: [] },
+        baseline: { notifyNameServers: ['FE80:0:0:0:0:0:0:1%3'], notifySecondaryCatalogsNameServers: [] },
+        parameters: { notifyNameServers: ['FE80:0:0:0:0:0:0:2%3'], notifySecondaryCatalogsNameServers: ['FE80:0:0:0:0:0:0:2%4'] },
+        after: { notifyNameServers: ['fe80::2%3'], notifySecondaryCatalogsNameServers: ['fe80::2%4'] },
+        form: { notifyNameServers: 'FE80:0:0:0:0:0:0:2%3', notifySecondaryCatalogsNameServers: 'FE80:0:0:0:0:0:0:2%4' },
+        diverged: { notifySecondaryCatalogsNameServers: ['fe80::2%3'] } },
       ...[
         { field: 'zoneTransferTsigKeyNames', before: [], input: ['KEY.', 'other', 'key'], after: ['key', 'other'] },
         { field: 'notifyNameServers', before: [], input: ['2001:0db8:0:0:0:0:0:1'], after: ['2001:db8::1'] },
-        { field: 'updateNetworkACL', before: [], input: ['192.0.2.9/24', '!2001:db8::1234/64', '192.0.2.1/32'], after: ['192.0.2.0/24', '!2001:db8::/64', '192.0.2.1'] },
+        { field: 'updateNetworkACL', before: [], input: ['192.0.2.9/24', '!2001:db8::1234/64', '192.0.2.1/32', '!FE80:0:0:0:0:0:0:1%3/128'],
+          after: ['192.0.2.0/24', '!2001:db8::/64', '192.0.2.1', '!fe80::1%3'] },
         { field: 'primaryZoneTransferProtocol', before: 'Tls', input: 'tcp', after: 'Tcp' },
         { field: 'catalog', before: null, input: 'CATALOG.Test.', after: 'catalog.test' },
         { field: 'updateSecurityPolicies', before: [], input: 'KEY.|Example.Test.|TXT|key|example.test|A',
@@ -379,6 +387,10 @@ export async function writeJourney({ task, temporary, env, run, executable, vend
       const auditId = unknown.error.message.match(/audit ID ([a-f0-9-]+)/)[1];
       await success(row.command, input, ['--confirm', preview.preview.digest, '--reconcile', auditId]);
       assert.equal(setters, 2);
+      if (row.diverged) {
+        state = { ...state, ...row.diverged };
+        await failure('OUTCOME_UNKNOWN', row.command, input, ['--confirm', preview.preview.digest, '--reconcile', auditId]);
+      }
       if (row.target.group?.toLowerCase() === 'administrators') {
         state = { ...state, members: (state.members as string[]).filter(member => member !== 'planner') };
         await failure('OUTCOME_UNKNOWN', row.command, input, ['--confirm', preview.preview.digest, '--reconcile', auditId]);

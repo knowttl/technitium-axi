@@ -83,6 +83,59 @@ export function validateDhcp(key: string, value: unknown): void {
   }
 }
 
+function dhcpUsage(message: string): never {
+  throw new ToolError('USAGE', message, 'Correct the DHCP scope input and preview again');
+}
+
+const dhcpNetworkFields = ['startingAddress', 'endingAddress', 'subnetMask'] as const;
+const ipv4Number = (address: string) => address.split('.').reduce((number, octet) => number * 256 + Number(octet), 0);
+const invalidDhcpDomain = (domain: string) => domain.length > 255 || domain !== '' && domain.split('.').some(label =>
+  !label.length || label.length > 63 || label !== '*' && /[^a-zA-Z0-9_/-]/.test(label));
+
+export function validateDhcpSetField(key: string, value: unknown): void {
+  validateDhcp(key, value);
+  if (key === 'leaseTimeDays' && Number(value) > 999) dhcpUsage('leaseTimeDays must be between 0 and 999');
+  if (key === 'serverHostName' && String(value).length > 63) dhcpUsage('serverHostName cannot exceed 63 characters');
+  if (key === 'bootFileName' && String(value).length > 127) dhcpUsage('bootFileName cannot exceed 127 characters');
+  if (key === 'newName' && /[<>:"/\\|?*\x00-\x1f]/.test(String(value))) dhcpUsage('newName contains an invalid scope filename character');
+  if (dhcpNetworkFields.some(field => field === key) && value === '') dhcpUsage(`${key} requires an IPv4 address`);
+  if (key === 'domainName' && invalidDhcpDomain(String(value)) ||
+    ['domainSearchList', 'ntpServerDomainNames'].includes(key) && (value as string[]).some(invalidDhcpDomain)) dhcpUsage(`${key} contains an invalid domain name`);
+  if (key === 'staticRoutes' && (value as Record<string, string>[]).some(row =>
+    [row.destination!, row.subnetMask!, row.router!].some(address => isIP(address) !== 4))) dhcpUsage('staticRoutes requires IPv4 destinations, subnet masks and routers');
+  if (key === 'exclusions' && (value as Record<string, string>[]).some(({ startingAddress, endingAddress }) =>
+    isIP(startingAddress!) !== 4 || isIP(endingAddress!) !== 4 ||
+    ipv4Number(startingAddress!) > ipv4Number(endingAddress!))) dhcpUsage('exclusions requires ordered IPv4 address ranges');
+  if (key === 'reservedLeases' && (value as Record<string, string>[]).some(({ hardwareAddress, address }) =>
+    isIP(address!) !== 4 || !/^[\da-f]{2}(?:[:-][\da-f]{2})*$/i.test(hardwareAddress!))) dhcpUsage('reservedLeases requires IPv4 addresses and hexadecimal hardware octets separated by colons or hyphens');
+  if (key === 'vendorInfo') {
+    const identifiers = (value as Record<string, string>[]).map(row => row.identifier);
+    if (new Set(identifiers).size !== identifiers.length) dhcpUsage('vendorInfo requires unique identifiers');
+  }
+}
+
+export function validateDhcpNetwork(parameters: Record<string, unknown>, current?: Record<string, unknown>): void {
+  const network = dhcpNetworkFields.map(field => parameters[field] ?? current?.[field]);
+  if (!current && network.some(value => value === undefined)) return;
+  if (network.some(value => typeof value !== 'string' || isIP(value) !== 4)) {
+    throw new ToolError('UPSTREAM_INVALID', 'Scope network fields are missing or invalid', 'Read the selected scope and check the server API version', 1);
+  }
+  const [start, end, mask] = (network as string[]).map(ipv4Number) as [number, number, number];
+  const networkAddress = (start & mask) >>> 0;
+  const broadcastAddress = (networkAddress | ~mask) >>> 0;
+  if (start >= end) dhcpUsage('endingAddress must be greater than startingAddress');
+  if (((end & mask) >>> 0) !== networkAddress) dhcpUsage('startingAddress and endingAddress must be in the same subnet');
+  if (start === networkAddress) dhcpUsage('startingAddress cannot be the network address');
+  if (end === broadcastAddress) dhcpUsage('endingAddress cannot be the broadcast address');
+  for (const [field, columns] of [['exclusions', ['startingAddress', 'endingAddress']], ['reservedLeases', ['address']]] as const) {
+    const rows = parameters[field] as Record<string, string>[] | undefined;
+    if (rows?.some(row => columns.some(column => {
+      const address = ipv4Number(row[column]!);
+      return address < start || address > end;
+    }))) dhcpUsage(`${field} addresses must be within the resulting scope range`);
+  }
+}
+
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 function invalid(): never { throw new ToolError('USAGE', 'Invalid configuration field value', 'Use the configuration field types and row columns shown in inventory'); }
 export function validateConfiguration(field: Field, value: unknown, resolved = false): void {

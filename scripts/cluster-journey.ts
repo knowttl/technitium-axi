@@ -19,20 +19,20 @@ export async function clusterJourney({ task, env, run, executable, vendors, conf
   const nextUrl = 'https://dns-new.cluster.example.test';
   const timers = { heartbeatRefreshIntervalSeconds: 30, heartbeatRetryIntervalSeconds: 10, configRefreshIntervalSeconds: 900, configRetryIntervalSeconds: 60 };
   const cases: [string, string, string, Record<string, unknown>][] = [
-    ['119', 'init', 'init', { clusterDomain: 'cluster.example.test', primaryNodeIpAddresses: ['192.0.2.10'] }],
+    ['119', 'init', 'init', { clusterDomain: 'CLUSTER.Example.Test.', primaryNodeIpAddresses: ['192.0.2.10'] }],
     ['120', 'primary delete', 'primary/delete', { forceDelete: true }],
     ['121', 'primary join', 'primary/join', { secondaryNodeId: 200, secondaryNodeUrl: sUrl, secondaryNodeIpAddresses: ['192.0.2.20'], secondaryNodeCertificate: certificate }],
     ['122', 'primary remove-secondary', 'primary/removeSecondary', { secondaryNodeId: 200 }],
     ['123', 'primary delete-secondary', 'primary/deleteSecondary', { secondaryNodeId: 200 }],
     ['124', 'primary update-secondary', 'primary/updateSecondary', { secondaryNodeId: 200, secondaryNodeUrl: nextUrl, secondaryNodeIpAddresses: ['192.0.2.21'], secondaryNodeCertificate: certificate }],
     ['126', 'primary set-options', 'primary/setOptions', { heartbeatRefreshIntervalSeconds: 45, heartbeatRetryIntervalSeconds: 15, configRefreshIntervalSeconds: 600, configRetryIntervalSeconds: 30 }],
-    ['127', 'init-join', 'initJoin', { secondaryNodeIpAddresses: ['192.0.2.20'], primaryNodeUrl: pUrl, primaryNodeUsername: 'planner', primaryNodePassword: { env: 'OPERATION_SECRET' }, primaryNodeTotp: { env: 'OPERATION_SECRET' }, ignoreCertificateErrors: false }],
+    ['127', 'init-join', 'initJoin', { secondaryNodeIpAddresses: ['192.0.2.20'], primaryNodeUrl: 'https://DNS-P.cluster.example.test:443/', primaryNodeUsername: 'planner', primaryNodePassword: { env: 'OPERATION_SECRET' }, primaryNodeTotp: { env: 'OPERATION_SECRET' }, ignoreCertificateErrors: false }],
     ['128', 'secondary leave', 'secondary/leave', { forceLeave: false }],
     ['129', 'secondary notify', 'secondary/notify', { primaryNodeId: 100, primaryNodeUrl: nextUrl, primaryNodeIpAddresses: ['192.0.2.11'] }],
     ['130', 'secondary resync', 'secondary/resync', {}],
     ['131', 'secondary update-primary', 'secondary/updatePrimary', { primaryNodeUrl: nextUrl, primaryNodeIpAddresses: ['192.0.2.11'] }],
     ['132', 'secondary promote', 'secondary/promote', { forceDeletePrimary: false }],
-    ['133', 'update-ip-address', 'updateIpAddress', { node: 'S', ipAddresses: ['192.0.2.21', '2001:db8::21'] }],
+    ['133', 'update-ip-address', 'updateIpAddress', { node: 'S', ipAddresses: ['192.0.2.21', '2001:0db8:0:0:0:0:0:21'] }],
   ];
   vendors.tokens.set('beta', token);
   let nodes!: ClusterNode[], initialized!: Record<string, boolean>, options!: typeof timers, zones!: { replicated: number; local: string }, deny!: boolean, drop!: boolean, pulls!: number, replacementNode: string | undefined, unreachablePrimary: boolean;
@@ -99,7 +99,7 @@ export async function clusterJourney({ task, env, run, executable, vendors, conf
     }
     if (id === '129' || id === '130') { pulls++; zones.replicated = 42; }
     if (id === '132') { nodes = nodes.filter(row => row.id !== 100); nodes.find(row => row.id === 200)!.type = 'Primary'; if (p.forceDeletePrimary !== 'true') initialized.P = false; zones.replicated = 42; }
-    if (id === '133') nodes.find(row => row.id === ({ P: 100, S: 200, keep: 300 } as Record<string, number>)[node])!.ipAddresses = p.ipAddresses!.split(',');
+    if (id === '133') nodes.find(row => row.id === ({ P: 100, S: 200, keep: 300 } as Record<string, number>)[node])!.ipAddresses = ['192.0.2.21', '2001:db8::21'];
     if (drop) { incoming.socket.destroy(); return {}; }
     return ok(['129', '130'].includes(id) ? undefined : state(node));
   });
@@ -230,6 +230,26 @@ export async function clusterJourney({ task, env, run, executable, vendors, conf
       await failure('CONFIRMATION_MISMATCH', full, input, ['--confirm', `${pending.preview.digest.split('.')[0]}.${'0'.repeat(64)}`, '--reconcile', auditId!]);
       await failure('REPLAY_DENIED', full, input, ['--execute', '--confirm', pending.preview.digest]);
       assert.equal(vendors.traces.filter(row => row.path === `/api/admin/cluster/${path}`).length, dispatched + 1);
+    }
+    if (id === '133') {
+      const route = `/api/admin/cluster/${path}`;
+      const apply = vendors.responders.get(route)!;
+      const mismatches = [
+        (node: ClusterNode) => { node.ipAddresses.reverse(); },
+        (node: ClusterNode) => { node.name = node.name.toUpperCase(); },
+        (node: ClusterNode) => { node.url = `${sUrl}:444`; },
+      ];
+      for (const mismatch of mismatches) {
+        reset(id);
+        vendors.responders.set(route, async (incoming, bytes) => {
+          await apply(incoming, bytes);
+          mismatch(nodes.find(row => row.id === 200)!);
+          return ok(state('S'));
+        });
+        const preview = await success(full, input);
+        await failure('OUTCOME_UNKNOWN', full, input, ['--execute', '--confirm', preview.preview.digest]);
+      }
+      vendors.responders.set(route, apply);
     }
     if (id === '119' || id === '127') {
       const beforeInvalid = vendors.traces.length;

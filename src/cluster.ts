@@ -72,22 +72,43 @@ export function clusterPreview(id: string, p: Record<string, unknown>, before: C
     ...(p.forceLeave || p.forceDeletePrimary || p.forceDelete ? { uncertainty: 'Remote nodes may retain cluster configuration; verify them with explicit trusted profiles' } : {}) };
 }
 
+function normalizeDomain(domain: string | undefined): string | undefined {
+  return domain?.replace(/\.+$/, '').toLowerCase();
+}
+
+function normalizeIp(address: string): string {
+  if (isIP(address) !== 6) return address;
+  const scopeIndex = address.indexOf('%');
+  const ip = scopeIndex === -1 ? address : address.slice(0, scopeIndex);
+  const scope = scopeIndex === -1 ? '' : address.slice(scopeIndex);
+  return new URL(`https://[${ip}]`).hostname.slice(1, -1) + scope;
+}
+
+function normalizeUrl(url: string): string {
+  return URL.parse(url)?.href ?? url;
+}
+
+function normalizeNode(node: Node): Node {
+  return { ...node, url: normalizeUrl(node.url), ipAddresses: node.ipAddresses?.map(normalizeIp) };
+}
+
 export function clusterMatches(id: string, p: Record<string, unknown>, before: ClusterState, after: ClusterState): boolean {
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const sameAddresses = (a: string[], b: unknown) => same(a.map(normalizeIp), (b as string[] | undefined)?.map(normalizeIp));
   const self = after.clusterNodes.find(row => row.state === 'Self');
   const oldSelf = before.clusterNodes.find(row => row.state === 'Self');
   const primary = after.clusterNodes.find(row => row.type === 'Primary');
   const oldPrimary = before.clusterNodes.find(row => row.type === 'Primary');
   if (['OP-120', 'OP-128'].includes(id)) return !after.clusterInitialized;
   if (!after.clusterInitialized) return false;
-  if (id === 'OP-119') return after.clusterDomain === String(p.clusterDomain).replace(/\.+$/, '') && self?.type === 'Primary' && same(self.ipAddresses, p.primaryNodeIpAddresses);
-  if (id === 'OP-127') return self?.type === 'Secondary' && same(self.ipAddresses, p.secondaryNodeIpAddresses) && primary?.url === p.primaryNodeUrl;
-  if (after.clusterDomain !== before.clusterDomain) return false;
+  if (id === 'OP-119') return normalizeDomain(after.clusterDomain) === normalizeDomain(String(p.clusterDomain)) && self?.type === 'Primary' && sameAddresses(self.ipAddresses, p.primaryNodeIpAddresses);
+  if (id === 'OP-127') return self?.type === 'Secondary' && sameAddresses(self.ipAddresses, p.secondaryNodeIpAddresses) && primary !== undefined && normalizeUrl(primary.url) === normalizeUrl(String(p.primaryNodeUrl));
+  if (normalizeDomain(after.clusterDomain) !== normalizeDomain(before.clusterDomain)) return false;
   let expected = structuredClone(before.clusterNodes);
   if (['OP-122', 'OP-123'].includes(id)) expected = expected.filter(row => row.id !== p.secondaryNodeId);
   else if (['OP-121', 'OP-124'].includes(id)) {
     const selected = after.clusterNodes.find(row => row.id === p.secondaryNodeId);
-    if (!selected || selected.type !== 'Secondary' || selected.url !== p.secondaryNodeUrl || !same(selected.ipAddresses, p.secondaryNodeIpAddresses)) return false;
+    if (!selected || selected.type !== 'Secondary' || normalizeUrl(selected.url) !== normalizeUrl(String(p.secondaryNodeUrl)) || !sameAddresses(selected.ipAddresses, p.secondaryNodeIpAddresses)) return false;
     expected = [...expected.filter(row => row.id !== p.secondaryNodeId), selected].sort((a, b) => a.id - b.id);
   } else if (['OP-129', 'OP-131'].includes(id)) {
     const selected = id === 'OP-129' && Number(p.primaryNodeId) >= 0 ? expected.find(row => row.id === p.primaryNodeId) : oldPrimary;
@@ -98,5 +119,5 @@ export function clusterMatches(id: string, p: Record<string, unknown>, before: C
     if (!oldSelf || !oldPrimary || oldSelf.type !== 'Secondary') return false;
     expected = expected.filter(row => row.id !== oldPrimary.id).map(row => row.id === oldSelf.id ? { ...row, type: 'Primary' } : row);
   } else if (id === 'OP-133') expected = expected.map(row => row.state === 'Self' ? { ...row, ipAddresses: p.ipAddresses as string[] } : row);
-  return same(after.clusterNodes, expected) && clusterTimers.every(key => after[key] === (id === 'OP-126' ? p[key] ?? before[key] : before[key]));
+  return same(after.clusterNodes.map(normalizeNode), expected.map(normalizeNode)) && clusterTimers.every(key => after[key] === (id === 'OP-126' ? p[key] ?? before[key] : before[key]));
 }

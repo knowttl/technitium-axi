@@ -37,7 +37,7 @@ export async function adminAccountsJourney({ task, temporary, env, run, executab
   await mkdir(directory, { mode: 0o700 });
   const config = join(directory, 'config.json');
   const token = 'SYNTHETIC-admin-bearer';
-  const issued = 'SYNTHETIC-admin-issued';
+  const issued = '0123456789abcdef'.repeat(4);
   const password = 'SYNTHETIC-admin-password-"/+=';
   const seeds = JSON.parse(await readFile(new URL('../tests/fixtures/read-seeds.json', import.meta.url), 'utf8')).responses;
   const profile = { origin: vendors.origins[0], auth: 'token', tokenKind: 'api', username: 'planner', token: { env: 'ADMIN_TOKEN' }, caFile: vendors.caFile, tlsServerName: 'localhost',
@@ -219,7 +219,9 @@ export async function adminAccountsJourney({ task, temporary, env, run, executab
     assert.deepEqual(await read('group get', ['--group', 'Keepers']), { name: 'Keepers', description: 'keep', members: ['keep-user'] });
     if (id === '099') {
       assert.equal((await stat(destination)).mode & 0o777, 0o600);
-      assert.deepEqual(JSON.parse(await readFile(destination, 'utf8')).response, { username: 'service-user', tokenName: 'automation-2', token: issued });
+      const { response } = JSON.parse(await readFile(destination, 'utf8'));
+      assert.deepEqual(response, { username: 'service-user', tokenName: 'automation-2', token: issued });
+      assert.match(response.token, /^[0-9a-f]{64}$/, 'The admin token fixture must be 64 lowercase hexadecimal characters');
       assert.deepEqual((await read('session list')).sessions.filter(row => row.tokenName === 'automation-2'), [session('service-user', issued.slice(0, 16), 'automation-2')]);
       vendors.tokens.set('alpha', issued);
       await success('user session get', undefined, [], { ADMIN_TOKEN: issued });
