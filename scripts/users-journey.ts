@@ -1,8 +1,9 @@
 import type { JourneyContext } from './journey-types.ts';
 import assert from 'node:assert/strict';
-import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { request } from 'node:https';
+import { createServer, type Socket } from 'node:net';
 
 // Synthetic wire expectations from the pinned vendor User API contract.
 const operations: [string, string, string, Record<string, unknown>][] = [
@@ -97,6 +98,26 @@ export async function usersJourney({ task, temporary, env, run, executable, vend
     if (id === '013') Object.assign(account, { displayName: p.displayName, sessionTimeoutSeconds: Number(p.sessionTimeoutSeconds) });
     return { body: { status: 'ok', response: {} } };
   });
+  if (task === 'B5.01') {
+    const bin = join(directory, 'lock-preflight-bin');
+    await mkdir(bin);
+    await symlink(process.execPath, join(bin, 'node'));
+    const outcomes = [];
+    for (const lockFailure of ['missing', 'rejected']) {
+      if (lockFailure === 'rejected') await writeFile(join(bin, 'flock'), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+      for (const [command, parameters] of [['auth login', operations[0]![3]], ['auth logout', {}]] as const) {
+        vendors.tokens.set('alpha', token);
+        const preview = await success(command, parameters, [], { PATH: bin });
+        const before = vendors.traces.length;
+        const result = await invoke(command, parameters, ['--execute', '--confirm', preview.preview.digest], { PATH: bin });
+        outcomes.push({ lockFailure, command, error: result.value.error?.code, requests: vendors.traces.slice(before).map(trace => trace.path) });
+      }
+    }
+    assert.deepEqual(outcomes, ['missing', 'rejected'].flatMap(lockFailure => ['auth login', 'auth logout'].map(command => ({
+      lockFailure, command, error: 'CREDENTIAL_STORE_UNAVAILABLE', requests: [],
+    }))), 'Credential lock setup failures must prevent login and logout dispatch');
+    vendors.tokens.set('alpha', token);
+  }
   if (['B5.02', 'B5.OP-116', 'B5.OP-117'].includes(task)) {
     let permission: boolean | string | undefined = true;
     let primary = false;
@@ -326,6 +347,47 @@ export async function usersJourney({ task, temporary, env, run, executable, vend
     assert.equal(JSON.parse(await readFile(join(env.XDG_STATE_HOME, 'technitium-axi', 'credentials.json'), 'utf8'))['other-profile'].token, 'SYNTHETIC-other-session');
     await failure('AUTH_REQUIRED', 'user session get');
     vendors.tokens.set('alpha', token);
+    if (task === 'B5.01') {
+      const library = join(directory, 'credential-race.so');
+      const source = join(import.meta.dirname, '../tests/fixtures/credential-race.c');
+      const built = await run('cc', ['-shared', '-fPIC', '-o', library, source, '-ldl'], { env });
+      assert.equal(built.code, 0, built.stderr);
+      const socket = join(directory, 'race.sock');
+      const state = join(directory, 'race-state');
+      const stored = join(state, 'technitium-axi', 'credentials.json');
+      const storedProfile = { ...profile, token: { stored: true }, writes: { allowWrites: true, operations: grants } };
+      await writeFile(config, JSON.stringify({ version: 1, profiles: { alpha: storedProfile, beta: storedProfile } }));
+      vendors.tokens.set('alpha', issued);
+      const runOn = (name: string, command: string, boundary: string) => execute(command, command === 'auth login' ? login : {}, {
+        XDG_STATE_HOME: state, TECHNITIUM_AXI_PROFILE: name, LD_PRELOAD: library,
+        CREDENTIAL_RACE_SOCKET: socket, CREDENTIAL_RACE_BOUNDARY: boundary,
+      });
+      const overlap = async (firstName: string, secondName: string, secondCommand: string) => {
+        await using server = createServer();
+        const paused = new Promise<Socket>(resolve => server.once('connection', resolve));
+        await new Promise<void>((resolve, reject) => server.once('error', reject).listen(socket, resolve));
+        const first = runOn(firstName, 'auth login', 'rename');
+        const gate = await Promise.race([paused, first.then(() => assert.fail('Login did not pause before replacing credentials'))]);
+        const release = () => gate.end();
+        server.once('connection', waiting => { waiting.end(); release(); });
+        const second = runOn(secondName, secondCommand, 'flock').finally(release);
+        const results = await Promise.allSettled([first, second]);
+        return results.map(result => {
+          if (result.status === 'rejected') throw result.reason;
+          return result.value.result;
+        });
+      };
+      const storedTokens = async () => Object.fromEntries(Object.entries(JSON.parse(await readFile(stored, 'utf8')))
+        .map(([name, entry]) => [name, (entry as { token: string }).token]));
+      await overlap('alpha', 'beta', 'auth login');
+      const afterLogins = await storedTokens();
+      const [, logout] = await overlap('beta', 'alpha', 'auth logout');
+      assert.equal(logout.localRemoved, true);
+      assert.deepEqual({ afterLogins, afterLogout: await storedTokens() }, {
+        afterLogins: { alpha: issued, beta: issued }, afterLogout: { beta: issued },
+      }, 'Both logins must persist and a concurrent login must not restore a logged-out session');
+      vendors.tokens.set('alpha', token);
+    }
   }
   if (['B5.01', 'B5.CR-007'].includes(task)) {
     for (const [, command, , parameters] of operations.filter(([id]) => ['003', '004', '008', '009', '010', '011', '013'].includes(id))) {
