@@ -185,6 +185,44 @@ export async function dhcpJourney({ task, directory, env, run, executable, vendo
       assert.equal(vendors.traces.length, count);
     } else if (id === '092') {
       await reset();
+      const invalidLease = { parameters: { name: 'lab', startingAddress: '192.0.2.11', leaseTimeDays: 1000 },
+        baseline: { startingAddress: '192.0.2.10', leaseTimeDays: 7 } };
+      const beforeInvalid = vendors.traces.length;
+      await failure('USAGE', command, invalidLease);
+      const invalidFields = {
+        newName: 'bad/name',
+        serverHostName: 'a'.repeat(64),
+        bootFileName: 'b'.repeat(128),
+        domainName: 'invalid..test',
+        domainSearchList: ['invalid test'],
+        ntpServerDomainNames: ['a'.repeat(64) + '.test'],
+        staticRoutes: [{ destination: '198.51.100.0', subnetMask: 'bad', router: '192.0.2.1' }],
+        exclusions: [{ startingAddress: '192.0.2.90', endingAddress: '192.0.2.89' }],
+        reservedLeases: [{ ...decoy, hardwareAddress: '00:11:22:33:44:100' }],
+        vendorInfo: [{ identifier: 'PXEClient', information: '01' }, { identifier: 'PXEClient', information: '02' }],
+      };
+      for (const [key, value] of Object.entries(invalidFields)) {
+        await failure('USAGE', command, { parameters: { name: 'lab', startingAddress: '192.0.2.11', [key]: value },
+          baseline: { startingAddress: '192.0.2.10', [key]: key === 'newName' ? 'lab' : scopes[0]![key] ?? null } });
+      }
+      const newNetwork = { name: 'fresh', startingAddress: '203.0.113.10', endingAddress: '203.0.113.50', subnetMask: '255.255.255.0' };
+      for (const patch of [{ endingAddress: '203.0.113.9' }, { startingAddress: '203.0.113.0' }, { endingAddress: '203.0.113.255' }]) {
+        await failure('USAGE', command, { parameters: { ...newNetwork, ...patch } });
+      }
+      assert.equal(vendors.traces.length, beforeInvalid, 'Invalid input must fail locally before contacting the vendor');
+      const stateCases = [
+        { parameters: { name: 'lab', startingAddress: '192.0.2.101' }, baseline: { startingAddress: '192.0.2.10' } },
+        { parameters: { name: 'lab', startingAddress: '192.0.2.91', exclusions: [{ startingAddress: '192.0.2.90', endingAddress: '192.0.2.95' }] },
+          baseline: { startingAddress: '192.0.2.10', exclusions: scopes[0]!.exclusions } },
+        { parameters: { name: 'lab', startingAddress: '192.0.2.22', reservedLeases: [decoy] },
+          baseline: { startingAddress: '192.0.2.10', reservedLeases: [decoy] } },
+      ];
+      for (const invalid of stateCases) {
+        const preview = await success(command, invalid);
+        await failure('USAGE', command, invalid, ['--execute', '--confirm', preview.preview.digest]);
+      }
+      assert.equal(vendors.traces.slice(beforeInvalid).filter(request => request.path === '/api/dhcp/scopes/set').length, 0);
+      assert.deepEqual(JSON.parse((await readFile(scopeFile)).toString()), beforeScopes[0]);
       const stale = await success(command, input);
       scopes[0]!.leaseTimeDays = 3;
       await failure('CONFLICT', command, input, ['--execute', '--confirm', stale.preview.digest]);
