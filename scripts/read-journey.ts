@@ -19,7 +19,9 @@ interface ReadContext extends Omit<JourneyContext, 'executable'> {
 type MatrixRow = Omit<Parameters<typeof monitorJourney>[0]['row'], 'parameters'> & {
   text?: string;
   parameters: { name: string; flag: string; requested: string; location: string; invalid: string | null; required: boolean }[];
-  scenarios?: { response?: Record<string, unknown>; patch?: Record<string, unknown>; omit?: string[]; httpStatus?: number; omitInputs?: string[]; inputs?: Record<string, string>; error?: string; expected?: Record<string, unknown>; name: string }[];
+  scenarios?: { response?: Record<string, unknown>; patch?: Record<string, unknown>; omit?: string[]; httpStatus?: number;
+    errorEnvelope?: { server: string; status: 'error'; errorMessage: string };
+    omitInputs?: string[]; inputs?: Record<string, string>; error?: string; expected?: Record<string, unknown>; name: string }[];
 };
 interface RecordInput { type: string; updated: Record<string, unknown> }
 type Inventory = CatalogueOutput;
@@ -160,10 +162,14 @@ export async function readJourney({ task, temporary, env, run, executable, vendo
         for (const key of scenario.omit ?? []) delete response[key];
         vendors.responders.set(row.path, () => scenario.httpStatus
           ? { status: scenario.httpStatus, bytes: Buffer.alloc(0) }
-          : { body: { status: 'ok', response } });
+          : { body: scenario.errorEnvelope ?? { status: 'ok', response } });
         const scenarioArgs = [...row.command.split(' '), ...row.parameters.filter(parameter => !(scenario.omitInputs ?? []).includes(parameter.name))
           .flatMap(parameter => [parameter.flag, scenario.inputs?.[parameter.name] ?? parameter.requested]), '--full'];
-        if (scenario.error) await fail(scenarioArgs, scenario.error);
+        if (scenario.errorEnvelope) {
+          const expected = scenario.errorEnvelope.errorMessage;
+          const failure = await fail(scenarioArgs, 'UPSTREAM_ERROR');
+          assert.ok(failure.error.message.includes(expected), `${row.operation}: ${scenario.name} should report ${expected}`);
+        } else if (scenario.error) await fail(scenarioArgs, scenario.error);
         else {
           assert.deepEqual((await success(scenarioArgs)).response, scenario.expected ?? response, `${row.operation}: ${scenario.name}`);
           if (scenario.expected) {
