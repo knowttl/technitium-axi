@@ -94,7 +94,7 @@ export async function writeJourney({ task, temporary, env, run, executable, vend
     return [`native:${task}:write-behavior`];
   }
   if (dhcpTasks.includes(task)) {
-    await dhcpJourney({ task, directory, env, run, executable, vendors, config, token, configure, success, failure, execute });
+    await dhcpJourney({ task, directory, env, run, executable, vendors, config, token, configure, success, failure, execute, invoke });
     return [`native:${task}:write-behavior`];
   }
   if (settingsTasks.includes(task)) {

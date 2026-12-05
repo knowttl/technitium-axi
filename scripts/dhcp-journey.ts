@@ -1,4 +1,4 @@
-import type { WriteContext } from './journey-types.ts';
+import type { RunResult, WriteArgs, WriteContext, WriteOutput } from './journey-types.ts';
 import assert from 'node:assert/strict';
 import { readFile, writeFile, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -34,7 +34,10 @@ const reservation = { hostName: null, hardwareAddress: mac, address: '192.0.2.20
 const decoy = { hostName: 'keep', hardwareAddress: '00-11-22-33-44-66', address: '192.0.2.21', comments: 'keep' };
 const normalizeMac = (value: string) => value.replace(/:/g, '-').toUpperCase();
 
-export async function dhcpJourney({ task, directory, env, run, executable, vendors, config, token, configure, success, failure, execute }: WriteContext) {
+export async function dhcpJourney(
+  { task, directory, env, run, executable, vendors, config, token, configure, success, failure, execute, invoke }:
+  WriteContext & { invoke: (...args: WriteArgs) => Promise<RunResult & { value: WriteOutput }> },
+) {
   const read = async (command: string, flags: string[] = []) => {
     const result = await run(executable, [...command.split(' '), ...flags, '--full', '--config', config, '--json'], { env: { ...env, WRITE_TOKEN: token } });
     assert.equal(result.code, 0, result.stdout);
@@ -100,6 +103,10 @@ export async function dhcpJourney({ task, directory, env, run, executable, vendo
           scope.reservedLeases = scope.reservedLeases.filter(row => row.hardwareAddress !== lease!.hardwareAddress);
         }
       } else if (id === '092') {
+        if (Number(p.leaseTimeDays) > 999) {
+          scope.startingAddress = p.startingAddress!;
+          return { body: { status: 'error', errorMessage: 'Lease time in days cannot exceed 999' } };
+        }
         for (const [key, raw] of Object.entries(p).filter(([key]) => !['name', 'newName'].includes(key))) {
           const field = matrix.dhcp[key as keyof typeof matrix.dhcp]! as { type: string; columns?: string[] };
           let value: unknown = raw;
@@ -188,7 +195,21 @@ export async function dhcpJourney({ task, directory, env, run, executable, vendo
       const invalidLease = { parameters: { name: 'lab', startingAddress: '192.0.2.11', leaseTimeDays: 1000 },
         baseline: { startingAddress: '192.0.2.10', leaseTimeDays: 7 } };
       const beforeInvalid = vendors.traces.length;
-      await failure('USAGE', command, invalidLease);
+      expectedWire = { name: 'lab', startingAddress: '192.0.2.11', leaseTimeDays: '1000' };
+      const leasePreview = await invoke(command, invalidLease);
+      const leaseResult = leasePreview.code === 0
+        ? await invoke(command, invalidLease, ['--execute', '--confirm', leasePreview.value.preview.digest])
+        : leasePreview;
+      const afterLeaseResult = vendors.traces.length;
+      const leaseScope = await read('dhcp scope get', ['--name', 'lab']);
+      assert.deepEqual(
+        { error: leaseResult.value.error?.code, startingAddress: leaseScope.startingAddress, leaseTimeDays: leaseScope.leaseTimeDays },
+        { error: 'USAGE', startingAddress: '192.0.2.10', leaseTimeDays: 7 },
+        'Invalid lease duration must be rejected before changing the scope',
+      );
+      assert.notEqual(leaseResult.code, 0, leaseResult.stdout);
+      assert.equal(afterLeaseResult, beforeInvalid, 'Invalid lease duration must fail locally before contacting the vendor');
+      const beforeOtherLocalErrors = vendors.traces.length;
       const invalidFields = {
         newName: 'bad/name',
         serverHostName: 'a'.repeat(64),
@@ -209,7 +230,11 @@ export async function dhcpJourney({ task, directory, env, run, executable, vendo
       for (const patch of [{ endingAddress: '203.0.113.9' }, { startingAddress: '203.0.113.0' }, { endingAddress: '203.0.113.255' }]) {
         await failure('USAGE', command, { parameters: { ...newNetwork, ...patch } });
       }
-      assert.equal(vendors.traces.length, beforeInvalid, 'Invalid input must fail locally before contacting the vendor');
+      assert.equal(vendors.traces.length, beforeOtherLocalErrors, 'Invalid input must fail locally before contacting the vendor');
+      const crossSubnet = { parameters: { name: 'lab', startingAddress: '192.0.1.10' }, baseline: { startingAddress: '192.0.2.10' } };
+      expectedWire = crossSubnet.parameters;
+      const crossSubnetPreview = await success(command, crossSubnet);
+      await failure('USAGE', command, crossSubnet, ['--execute', '--confirm', crossSubnetPreview.preview.digest]);
       const stateCases = [
         { parameters: { name: 'lab', startingAddress: '192.0.2.101' }, baseline: { startingAddress: '192.0.2.10' } },
         { parameters: { name: 'lab', startingAddress: '192.0.2.91', exclusions: [{ startingAddress: '192.0.2.90', endingAddress: '192.0.2.95' }] },

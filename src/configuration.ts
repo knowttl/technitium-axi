@@ -124,6 +124,7 @@ export function validateDhcpNetwork(parameters: Record<string, unknown>, current
   const networkAddress = (start & mask) >>> 0;
   const broadcastAddress = (networkAddress | ~mask) >>> 0;
   if (start >= end) dhcpUsage('endingAddress must be greater than startingAddress');
+  if (((end & mask) >>> 0) !== networkAddress) dhcpUsage('startingAddress and endingAddress must be in the same subnet');
   if (start === networkAddress) dhcpUsage('startingAddress cannot be the network address');
   if (end === broadcastAddress) dhcpUsage('endingAddress cannot be the broadcast address');
   for (const [field, columns] of [['exclusions', ['startingAddress', 'endingAddress']], ['reservedLeases', ['address']]] as const) {
