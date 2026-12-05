@@ -87,7 +87,7 @@ export async function main(args: string[]): Promise<void> {
     if (options.resultFile && !isAbsolute(options.resultFile)) throw new ToolError('USAGE', 'Result file must be absolute', 'Use --result-file <absolute-path>');
     const readContract = readContracts.find(item => item.command === command);
     const readsModule = readContract ? await import('./reads.js') : undefined;
-    if (readContract && readsModule) readsModule.readInputs(readContract, readOptions);
+    if (readContract && readsModule) readsModule.readInputs(readContract, readOptions, flags.has('--full'));
     const writeContract = writeContracts.find(item => item.command === command);
     const writesModule = writeContract ? await import('./writes.js') : undefined;
     const input = writeContract && writesModule ? await writesModule.writeInput(writeContract, options.inputFile) : undefined;

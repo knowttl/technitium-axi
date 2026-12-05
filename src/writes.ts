@@ -353,7 +353,7 @@ async function journalEntry(path: string): Promise<Record<string, any>> {
   }
 }
 
-async function baselineRead(contract: WriteContract, profile: Profile, token: string, parameters: Record<string, unknown>, fields: string[], includeScopeNetwork = false) {
+async function baselineResponse(contract: WriteContract, profile: Profile, token: string, parameters: Record<string, unknown>) {
   const target = new URLSearchParams();
   for (const key of contract.baselineTarget ?? []) if (parameters[key] !== undefined) target.set(key, String(parameters[key]));
   const result = await vendorRequest(profile, contract.baselinePath!, target.toString(), token, {}, { bytes: 16 * 1024 * 1024, elapsedMs: 10000 });
@@ -361,7 +361,14 @@ async function baselineRead(contract: WriteContract, profile: Profile, token: st
   const value: unknown = JSON.parse(result.bytes.toString());
   checkStatus(value);
   if (!object(value.response)) throw new ToolError('UPSTREAM_INVALID', 'Selected baseline fields are missing', 'Check the selected target and API version', 1);
-  const response = value.response;
+  return value.response;
+}
+
+async function baselineRead(contract: WriteContract, profile: Profile, token: string, parameters: Record<string, unknown>, fields: string[]) {
+  return selectBaseline(contract, parameters, fields, await baselineResponse(contract, profile, token, parameters));
+}
+
+function selectBaseline(contract: WriteContract, parameters: Record<string, unknown>, fields: string[], response: Record<string, unknown>) {
   const preserved: Record<string, unknown> = {};
   if (contract.id === 'OP-080') for (const prefix of ['webServiceTlsCertificate', 'dnsTlsCertificate']) {
     if (fields.includes(`${prefix}Password`) && !fields.includes(`${prefix}Path`)) {
@@ -419,18 +426,17 @@ async function baselineRead(contract: WriteContract, profile: Profile, token: st
       if (item !== undefined) unchanged[key] = baselineValue(key, item);
     }
   }
-  return { selected, preserved, ...(contract.id === 'OP-080' ? { unchanged } : {}),
-    ...(includeScopeNetwork ? { scopeNetwork: { startingAddress: response.startingAddress, endingAddress: response.endingAddress, subnetMask: response.subnetMask } } : {}) };
+  return { selected, preserved, ...(contract.id === 'OP-080' ? { unchanged } : {}) };
 }
 
 async function soaSerial(profile: Profile, token: string, parameters: Record<string, unknown>): Promise<number> {
-  const form = new URLSearchParams({ domain: String(parameters.zone), zone: String(parameters.zone), listZone: 'true' });
+  const form = new URLSearchParams({ domain: String(parameters.zone), zone: String(parameters.zone), listZone: 'false' });
   if (parameters.node !== undefined) form.set('node', String(parameters.node));
   const result = await vendorRequest(profile, '/api/zones/records/get', form.toString(), token, {}, { bytes: 16 * 1024 * 1024, elapsedMs: 10000 });
   if (result.status !== 200 || result.contentType !== 'application/json') throw new ToolError('UPSTREAM_INVALID', 'SOA read failed', 'Read the selected secondary zone', 1);
   const value: unknown = JSON.parse(result.bytes.toString());
   checkStatus(value);
-  if (!object(value.response) || !Array.isArray(value.response.records)) usage('SOA read requires complete zone records');
+  if (!object(value.response) || !Array.isArray(value.response.records)) usage('SOA read requires apex records');
   const soa = value.response.records.find(record => object(record) && record.type === 'SOA' && domainName(String(record.name)) === domainName(String(parameters.zone)));
   if (!object(soa) || !object(soa.rData) || !Number.isSafeInteger(soa.rData.serial)) usage('Selected zone SOA serial is missing');
   return Number(soa.rData.serial);
@@ -560,9 +566,17 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
   }
   let expected: string | undefined;
   if (contract.id === 'OP-093') {
-    const scope = await baselineRead({ ...contract, baselinePath: '/api/dhcp/scopes/get', baselineTarget: ['name'] }, profile, token, parameters, ['reservedLeases']);
-    const mac = String(parameters.hardwareAddress).replace(/:/g, '-').toUpperCase();
-    if ((scope.selected.reservedLeases as Record<string, unknown>[]).some(row => row.hardwareAddress === mac || row.address === parameters.ipAddress)) {
+    const scope = await baselineResponse({ ...contract, baselinePath: '/api/dhcp/scopes/get', baselineTarget: ['name'] }, profile, token, parameters);
+    if (!Array.isArray(scope.reservedLeases)) throw new ToolError('UPSTREAM_INVALID', 'Scope reservations are missing', 'Read the selected scope and check the server API version', 1);
+    const reservations = scope.reservedLeases.map((row: unknown) => {
+      if (!object(row) || typeof row.hardwareAddress !== 'string' || !/^[\da-f]{2}(?:[:-]?[\da-f]{2})*$/i.test(row.hardwareAddress)
+        || typeof row.address !== 'string' || isIP(row.address) === 0) {
+        throw new ToolError('UPSTREAM_INVALID', 'Scope reservation has an invalid hardware or IP address', 'Read the selected scope and check the server API version', 1);
+      }
+      return { hardwareAddress: row.hardwareAddress.replace(/[:-]/g, '').toUpperCase(), address: row.address };
+    });
+    const mac = String(parameters.hardwareAddress).replace(/[:-]/g, '').toUpperCase();
+    if (reservations.some(row => row.hardwareAddress === mac || row.address === parameters.ipAddress)) {
       throw new ToolError('CONFLICT', 'A reservation already uses the selected hardware or IP address', 'Read the selected scope reservations and choose an unused address and hardware identifier', 1);
     }
   }
@@ -578,12 +592,17 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
       });
       if (exists) throw new ToolError('CONFLICT', 'A scope with this name already exists', 'Supply the exact selected baseline to modify it, or choose an unused scope name', 1);
     } else {
-      baseline = await baselineRead(contract, profile, token, parameters, baselineFields, contract.id === 'OP-092').catch(error => {
+      const response = await baselineResponse(contract, profile, token, parameters).catch(error => {
         if (contract.id === 'OP-092' && error instanceof ToolError && error.code === 'UPSTREAM_ERROR' && /not found/i.test(error.message)) throw new ToolError(error.code, error.message, 'To create a scope omit the baseline and supply name, startingAddress, endingAddress and subnetMask', 1);
         throw error;
       });
+      baseline = selectBaseline(contract, parameters, baselineFields, response);
       if (canonical(baseline.selected) !== canonical(selectedValues(baselineInput!, contract.id === 'OP-092'))) throw new ToolError('CONFLICT', 'Selected baseline changed after preview', 'Read the selected values and preview a new explicit replacement', 1);
-      if (baseline.scopeNetwork) validateDhcpNetwork(parameters, baseline.scopeNetwork);
+      if (contract.id === 'OP-092') validateDhcpNetwork(parameters, response);
+      if (contract.id === 'OP-092' && Object.hasOwn(parameters, 'dnsServers') && parameters.useThisDnsServer === undefined) {
+        if (typeof response.useThisDnsServer !== 'boolean') throw new ToolError('UPSTREAM_INVALID', 'Selected scope DNS mode is missing or invalid', 'Check the selected scope and server API version', 1);
+        if (response.useThisDnsServer) usage('dnsServers is ignored in the current mode. Set useThisDnsServer to false and include its current value in the baseline');
+      }
     }
     const selected = selectedValues(Object.fromEntries(baselineFields.map(key => [key, parameters[key]])), contract.id === 'OP-092');
     if (['OP-034', 'OP-113'].includes(contract.id) && Array.isArray(selected.groupPermissions)) {

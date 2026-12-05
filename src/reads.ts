@@ -10,8 +10,9 @@ const invalid = (): never => { throw new ToolError('UPSTREAM_INVALID', 'Unexpect
 const usage = (message: string): never => { throw new ToolError('USAGE', message, 'Run the selected command with --help'); };
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 const sensitive = /password|secret|^token$|^privateKey$|^stackTrace$|^innerError/i;
+const outputRowLimit = (full: boolean) => full ? 10000 : 100;
 
-export function readInputs(contract: ReadContract, options: Record<string, string>) {
+export function readInputs(contract: ReadContract, options: Record<string, string>, full: boolean) {
   validateNode(contract.id, options['--node']);
   const form = new URLSearchParams();
   const headers: Record<string, string> = {};
@@ -24,6 +25,9 @@ export function readInputs(contract: ReadContract, options: Record<string, strin
     if (parameter.required && value === '') usage(`Missing ${parameter.flag}`);
     if (parameter.type === 'boolean' && !['true', 'false'].includes(value)) usage(`${parameter.flag} requires true or false`);
     if (parameter.type === 'integer' && (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) < (parameter.name === 'limit' ? 0 : 1) || Number(value) > 2147483647)) usage(`${parameter.flag} requires a bounded integer`);
+    if (['zonesPerPage', 'entriesPerPage'].includes(parameter.name) && Number(value) > outputRowLimit(full)) {
+      usage(`${parameter.flag} requires an integer from 1 to ${outputRowLimit(full)}`);
+    }
     if (parameter.values && !parameter.values.includes(value)) usage(`Invalid value for ${parameter.flag}`);
     if (parameter.type === 'http-date' && (Number.isNaN(Date.parse(value)) || new Date(value).toUTCString() !== value)) usage(`${parameter.flag} requires an RFC 1123 GMT date`);
     if (parameter.type === 'date' && (!/^\d{4}-\d\d-\d\dT/.test(value) || Number.isNaN(Date.parse(value)))) usage(`${parameter.flag} requires an ISO 8601 date time`);
@@ -85,7 +89,8 @@ const listKeys: Record<string, string> = {
 export async function readOperation(profile: Profile, command: string, token: string | undefined,
   options: Record<string, string>, full: boolean) {
   const contract = readContracts.find(item => item.command === command)!;
-  const { form, headers } = readInputs(contract, options);
+  const { form, headers } = readInputs(contract, options, full);
+  const rowLimit = outputRowLimit(full);
   const listKey = listKeys[contract.id];
   const listShape = listKey ? contract.response[listKey] : undefined;
   const rowShape = listShape && typeof listShape === 'object' && 'array' in listShape ? listShape.array : undefined;
@@ -175,7 +180,7 @@ export async function readOperation(profile: Profile, command: string, token: st
   let continuation: number | undefined;
   let stoppedBy: string | undefined;
   if (pageSizeField && listKey) {
-    const validPage = (value: Record<string, unknown>, page: number) => Array.isArray(value[listKey]) &&
+    const validPage = (value: Record<string, unknown>, page: number) => Array.isArray(value[listKey]) && value[listKey].length <= rowLimit &&
       (value.pageNumber === page || (contract.id === 'OP-020' && value.pageNumber === 0 &&
         value.totalPages === 0 && value.totalZones === 0 && (value[listKey] as unknown[]).length === 0));
     if (!validPage(payload, Number(form.get('pageNumber')))) invalid();
@@ -199,7 +204,8 @@ export async function readOperation(profile: Profile, command: string, token: st
     while (hasNext(last)) {
       continuation = page + 1;
       complete = false;
-      if (!full || pages >= pageCap || requests >= requestCap || Date.now() - started >= elapsedCap || bytesRead >= byteCap) break;
+      if (!full || profile.tokenKind === 'single-use' || rows.length >= rowLimit || pages >= pageCap ||
+        requests >= requestCap || Date.now() - started >= elapsedCap || bytesRead >= byteCap) break;
       form.set('pageNumber', String(++page));
       let next;
       try { next = await request(); }
@@ -211,10 +217,13 @@ export async function readOperation(profile: Profile, command: string, token: st
       if (next.contentType !== 'application/json') invalid();
       last = decode(next.bytes);
       if (!validPage(last, page)) invalid();
+      const pageRows: unknown[] = [];
       for (const row of last[listKey] as unknown[]) {
         const key = identity(row);
-        if (!seen.has(key)) { seen.add(key); rows.push(row); }
+        if (!seen.has(key)) { seen.add(key); pageRows.push(row); }
       }
+      if (rows.length + pageRows.length > rowLimit) break;
+      rows.push(...pageRows);
       pages++;
       complete = true;
       continuation = undefined;
@@ -237,26 +246,23 @@ export async function readOperation(profile: Profile, command: string, token: st
   const bounds: Record<string, { returned: number; available: number; complete: boolean }> = {};
   const truncations: Record<string, { returned: number; available: number }> = {};
   const bound = (value: unknown, path: string): unknown => {
-    const limit = full ? 10000 : 100;
     if (typeof value === 'string') {
       const stringLimit = full ? 1000000 : 1000;
       if (value.length > stringLimit) { complete = false; truncations[path] = { returned: stringLimit, available: value.length }; }
       return value.slice(0, stringLimit);
     }
     if (Array.isArray(value)) {
-      if (value.length > limit) { complete = false; truncations[path] = { returned: limit, available: value.length }; }
-      return value.slice(0, limit).map((row, index) => bound(row, `${path}[${index}]`));
+      if (value.length > rowLimit) { complete = false; truncations[path] = { returned: rowLimit, available: value.length }; }
+      return value.slice(0, rowLimit).map((row, index) => bound(row, `${path}[${index}]`));
     }
     if (record(value)) return Object.fromEntries(Object.entries(value).map(([key, field]) => [key, bound(field, `${path}.${key}`)]));
     return value;
   };
   for (const [key, value] of Object.entries(projected)) {
     if (!Array.isArray(value)) continue;
-    const limit = full ? 10000 : 100;
-    let selected = value.slice(0, limit);
-    bounds[key] = { returned: selected.length, available: value.length, complete: value.length <= limit };
-    if (value.length > limit) complete = false;
-    if (value.length > limit && pageSizeField && key === listKey) continuation = Number(options['--page-number'] ?? 1);
+    let selected = value.slice(0, rowLimit);
+    bounds[key] = { returned: selected.length, available: value.length, complete: value.length <= rowLimit };
+    if (value.length > rowLimit) complete = false;
     if (fields && key === listKey && rowShape && typeof rowShape === 'object') {
       selected = selected.map(row => Object.fromEntries(fields.filter(field => record(row) && Object.hasOwn(row, field)).map(field => [field, (row as Record<string, unknown>)[field]])));
     } else if (!full) {
