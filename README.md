@@ -354,6 +354,7 @@ Relative `caFile` paths resolve beside the config file that declares them; envir
 - Native Windows file protection and interruption verification are PENDING.
   Windows file reads and writes are refused until ownership and ACL verification is available.
 - Linux file protection is verified natively.
+- Login and logout require `flock` and a state filesystem that supports advisory file locks.
 - Hosted write admission requires separate release-candidate proof; see [Offline package journeys](docs/offline-checks.md).
 - Session hooks and an agent skill are PENDING.
 

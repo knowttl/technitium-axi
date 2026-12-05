@@ -38,8 +38,8 @@ function binding(profile: Profile) {
     tlsServerName: profile.tlsServerName ?? null, caFile: profile.caFile ?? null };
 }
 
-async function storedCredentials(): Promise<Record<string, { binding: unknown; token: string }>> {
-  try { return JSON.parse(await files.read(statePath())); }
+async function storedCredentials(path = statePath()): Promise<Record<string, { binding: unknown; token: string }>> {
+  try { return JSON.parse(await files.read(path)); }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     return {};
@@ -47,17 +47,23 @@ async function storedCredentials(): Promise<Record<string, { binding: unknown; t
 }
 
 export async function storeSession(name: string, profile: Profile, token: string): Promise<void> {
-  const stored = await storedCredentials();
-  stored[name] = { binding: binding(profile), token };
-  await files.write(statePath(), JSON.stringify(stored));
+  const path = statePath();
+  await files.withLock(`${path}.lock`, async () => {
+    const stored = await storedCredentials(path);
+    stored[name] = { binding: binding(profile), token };
+    await files.write(path, JSON.stringify(stored));
+  });
 }
 
 export async function removeSession(name: string, profile: Profile, token: string): Promise<boolean> {
-  const stored = await storedCredentials();
-  if (!stored[name] || stored[name].token !== token || JSON.stringify(stored[name].binding) !== JSON.stringify(binding(profile))) return false;
-  delete stored[name];
-  await files.write(statePath(), JSON.stringify(stored));
-  return true;
+  const path = statePath();
+  return files.withLock(`${path}.lock`, async () => {
+    const stored = await storedCredentials(path);
+    if (!stored[name] || stored[name].token !== token || JSON.stringify(stored[name].binding) !== JSON.stringify(binding(profile))) return false;
+    delete stored[name];
+    await files.write(path, JSON.stringify(stored));
+    return true;
+  });
 }
 
 export async function acquisitionKey(): Promise<string> {

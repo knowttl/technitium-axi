@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, realpath, rename, rm } from 'node:fs/promises';
 import { dirname, isAbsolute, resolve } from 'node:path';
@@ -73,6 +74,22 @@ export class PrivateFiles {
       } finally { await handle.close(); }
     }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+  }
+
+  async withLock<T>(path: string, update: () => Promise<T>): Promise<T> {
+    await this.destination(path);
+    const handle = await open(path, constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
+    try {
+      const opened = await handle.stat();
+      if (!opened.isFile() || opened.uid !== process.getuid?.() || (opened.mode & 0o077) !== 0) this.insecure(path);
+      await new Promise<void>((resolve, reject) => {
+        const lockFailed = () => reject(new ToolError('CREDENTIAL_STORE_UNAVAILABLE', 'Unable to lock the credential store', 'Check the login and logout requirements in the README', 1));
+        const child = spawn('flock', ['--exclusive', '3'], { stdio: ['ignore', 'ignore', 'ignore', handle.fd] });
+        child.once('error', lockFailed);
+        child.once('exit', code => code === 0 ? resolve() : lockFailed());
+      });
+      return await update();
+    } finally { await handle.close(); }
   }
 
   async write(path: string, bytes: string | Uint8Array): Promise<void> {
