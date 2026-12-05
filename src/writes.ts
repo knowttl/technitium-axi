@@ -10,7 +10,7 @@ import { PrivateFiles } from './private-file.js';
 import { checkStatus, Redactor, vendorMessage, vendorRead, vendorRequest } from './vendor.js';
 import { recordFamilies, recordTypeNames } from './write-contracts.js';
 import type { WriteContract } from './write-contracts.js';
-import { settingsFields, dhcpFields, identityFields, validateIdentity, validateConfiguration, configurationForm, settingValue, dhcpValue, validateDhcp } from './configuration.js';
+import { settingsFields, dhcpFields, identityFields, validateIdentity, validateConfiguration, configurationForm, settingValue, dhcpValue, validateDhcp, validateDhcpSetField, validateDhcpNetwork } from './configuration.js';
 import { validateUploadArchive } from './archive-contract.js';
 import { clusterState, clusterMatches, clusterPreview, validateCluster, clusterTimers } from './cluster.js';
 import type { ClusterState } from './cluster.js';
@@ -287,7 +287,7 @@ export async function writeInput(contract: WriteContract, path?: string): Promis
         (typeof value.file === 'string' && isAbsolute(value.file)))) usage('Secret fields require an environment or protected absolute file SecretRef');
     } else {
       if (contract.id === 'OP-080') validateConfiguration(settingsFields[key]!, value);
-      else if (contract.id === 'OP-092') validateDhcp(key, value);
+      else if (contract.id === 'OP-092') validateDhcpSetField(key, value);
       else if (['OP-115', 'OP-142', 'OP-143'].includes(contract.id)) validateIdentity(key, value);
       else if (contract.id === 'OP-083' && key === 'minutes') {
         if (!Number.isSafeInteger(value) || Number(value) <= 0 || Number(value) > 2147483647) usage('Minutes must be a positive 32-bit integer');
@@ -326,6 +326,7 @@ export async function writeInput(contract: WriteContract, path?: string): Promis
       else validateValue(key, baselineValue(key, value));
     }
   } else if (input.baseline !== undefined) usage('Baseline is not supported by this operation');
+  if (contract.id === 'OP-092') validateDhcpNetwork(parameters);
   if (input.upload !== undefined) {
     if (!['OP-022', 'OP-023', 'OP-072', 'OP-073', 'OP-085'].includes(contract.id) || !object(input.upload) || Object.keys(input.upload).some(key => !['file', 'format'].includes(key)) || typeof input.upload.file !== 'string' || !isAbsolute(input.upload.file)) usage('Upload requires a protected absolute file for a supported upload operation');
     if (input.upload.format !== undefined && !['multipart', 'text'].includes(String(input.upload.format))) usage('Upload format must be multipart or text');
@@ -352,7 +353,7 @@ async function journalEntry(path: string): Promise<Record<string, any>> {
   }
 }
 
-async function baselineRead(contract: WriteContract, profile: Profile, token: string, parameters: Record<string, unknown>, fields: string[]) {
+async function baselineRead(contract: WriteContract, profile: Profile, token: string, parameters: Record<string, unknown>, fields: string[], includeScopeNetwork = false) {
   const target = new URLSearchParams();
   for (const key of contract.baselineTarget ?? []) if (parameters[key] !== undefined) target.set(key, String(parameters[key]));
   const result = await vendorRequest(profile, contract.baselinePath!, target.toString(), token, {}, { bytes: 16 * 1024 * 1024, elapsedMs: 10000 });
@@ -418,7 +419,8 @@ async function baselineRead(contract: WriteContract, profile: Profile, token: st
       if (item !== undefined) unchanged[key] = baselineValue(key, item);
     }
   }
-  return { selected, preserved, ...(contract.id === 'OP-080' ? { unchanged } : {}) };
+  return { selected, preserved, ...(contract.id === 'OP-080' ? { unchanged } : {}),
+    ...(includeScopeNetwork ? { scopeNetwork: { startingAddress: response.startingAddress, endingAddress: response.endingAddress, subnetMask: response.subnetMask } } : {}) };
 }
 
 async function soaSerial(profile: Profile, token: string, parameters: Record<string, unknown>): Promise<number> {
@@ -576,11 +578,12 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
       });
       if (exists) throw new ToolError('CONFLICT', 'A scope with this name already exists', 'Supply the exact selected baseline to modify it, or choose an unused scope name', 1);
     } else {
-      baseline = await baselineRead(contract, profile, token, parameters, baselineFields).catch(error => {
+      baseline = await baselineRead(contract, profile, token, parameters, baselineFields, contract.id === 'OP-092').catch(error => {
         if (contract.id === 'OP-092' && error instanceof ToolError && error.code === 'UPSTREAM_ERROR' && /not found/i.test(error.message)) throw new ToolError(error.code, error.message, 'To create a scope omit the baseline and supply name, startingAddress, endingAddress and subnetMask', 1);
         throw error;
       });
       if (canonical(baseline.selected) !== canonical(selectedValues(baselineInput!, contract.id === 'OP-092'))) throw new ToolError('CONFLICT', 'Selected baseline changed after preview', 'Read the selected values and preview a new explicit replacement', 1);
+      if (baseline.scopeNetwork) validateDhcpNetwork(parameters, baseline.scopeNetwork);
     }
     const selected = selectedValues(Object.fromEntries(baselineFields.map(key => [key, parameters[key]])), contract.id === 'OP-092');
     if (['OP-034', 'OP-113'].includes(contract.id) && Array.isArray(selected.groupPermissions)) {
