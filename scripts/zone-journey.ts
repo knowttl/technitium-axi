@@ -46,11 +46,9 @@ export async function zoneJourney({ task, directory, env, run, executable, vendo
     const zone = zones.get(parameters(bytes).zone!);
     return zone ? ok(Object.fromEntries(Object.entries(zone).filter(([key]) => !['records', 'userPermissions', 'groupPermissions'].includes(key)))) : denied();
   });
-  let transfer: (() => void) | undefined;
   vendors.responders.set('/api/zones/records/get', (_incoming, bytes) => {
     const p = parameters(bytes);
     assert.equal(p.listZone, 'true');
-    if (transfer) transfer();
     const zone = zones.get(p.zone!);
     return zone ? ok({ zone: { name: zone.name, type: zone.type }, records: zone.records }) : denied();
   });
@@ -212,26 +210,46 @@ export async function zoneJourney({ task, directory, env, run, executable, vendo
   if (id === 'OP-030') {
     zones.set('example.test', seed('example.test', 'Secondary', 1));
     let dispatches = 0, waiting = 0, pending = false;
+    let soaReads = 0, allowFullZoneRead = false;
     vendors.responders.set('/api/zones/resync', (_incoming, bytes) => {
       assert.equal(parameters(bytes).zone, 'example.test');
       dispatches++;
       waiting = 2;
       return ok();
     });
-    transfer = () => {
-      if (!pending && waiting && --waiting === 0) {
-        (zones.get('example.test')!.records[0]!.rData.serial as number)++;
-        zones.get('example.test')!.records[1]!.rData.ipAddress = '192.0.2.20';
+    vendors.responders.set('/api/zones/records/get', (_incoming, bytes) => {
+      const { domain, zone, listZone } = parameters(bytes);
+      const selected = zones.get(zone!)!;
+      if (listZone === 'true' && !allowFullZoneRead) {
+        const childRecords = Array.from({ length: 200_000 }, (_, index) => record(`host-${index}.${zone}`, 'A', { ipAddress: '192.0.2.10' }));
+        return ok({ records: [...selected.records, ...childRecords] });
       }
-    };
+      if (allowFullZoneRead) {
+        assert.equal(listZone, 'true');
+        return ok({ records: selected.records });
+      }
+      assert.equal(listZone, 'false');
+      assert.equal(domain, zone);
+      soaReads++;
+      if (!pending && waiting && --waiting === 0) {
+        (selected.records[0]!.rData.serial as number)++;
+        selected.records[1]!.rData.ipAddress = '192.0.2.20';
+      }
+      return ok({ records: selected.records.filter(item => item.name === domain) });
+    });
     const input = { parameters: { zone: 'example.test' } };
     await execute('zone resync', input);
+    assert.equal(soaReads, 3);
+    allowFullZoneRead = true;
     assert.deepEqual(await records('example.test'), [record('example.test', 'SOA', { serial: 2 }), record('api.example.test', 'A', { ipAddress: '192.0.2.20' }), record('keep.example.test', 'TXT', { text: 'stay' })]);
+    allowFullZoneRead = false;
     pending = true;
     const preview = await success('zone resync', input);
     const unknown = await failure('OUTCOME_UNKNOWN', 'zone resync', input, ['--execute', '--confirm', preview.preview.digest]);
     assert.match(unknown.error.message, /audit ID/);
+    assert.equal(soaReads, 7);
     await failure('REPLAY_DENIED', 'zone resync', input, ['--execute', '--confirm', preview.preview.digest]);
+    const readsBeforeReconcile = soaReads;
     const auditId = unknown.error.message.match(/audit ID ([a-f0-9-]+)/)![1];
     await failure('OUTCOME_UNKNOWN', 'zone resync', input, ['--confirm', preview.preview.digest, '--reconcile', auditId!]);
     zones.get('example.test')!.records[0]!.rData.serial = 3;
@@ -239,6 +257,7 @@ export async function zoneJourney({ task, directory, env, run, executable, vendo
     assert.equal(reconciled.status, 'reconciled');
     assert.equal(reconciled.auditId, auditId);
     assert.equal(dispatches, 2);
+    assert.equal(soaReads - readsBeforeReconcile, 2);
     // The server refuses a resync of a zone that is not secondary before anything is scheduled.
     zones.set('primary.test', seed('primary.test', 'Primary', 1));
     vendors.responders.set('/api/zones/resync', () => ({ body: { status: 'error', errorMessage: 'Only Secondary, SecondaryForwarder and SecondaryCatalog zones support resync.' } }));

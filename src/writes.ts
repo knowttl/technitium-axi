@@ -424,13 +424,13 @@ async function baselineRead(contract: WriteContract, profile: Profile, token: st
 }
 
 async function soaSerial(profile: Profile, token: string, parameters: Record<string, unknown>): Promise<number> {
-  const form = new URLSearchParams({ domain: String(parameters.zone), zone: String(parameters.zone), listZone: 'true' });
+  const form = new URLSearchParams({ domain: String(parameters.zone), zone: String(parameters.zone), listZone: 'false' });
   if (parameters.node !== undefined) form.set('node', String(parameters.node));
   const result = await vendorRequest(profile, '/api/zones/records/get', form.toString(), token, {}, { bytes: 16 * 1024 * 1024, elapsedMs: 10000 });
   if (result.status !== 200 || result.contentType !== 'application/json') throw new ToolError('UPSTREAM_INVALID', 'SOA read failed', 'Read the selected secondary zone', 1);
   const value: unknown = JSON.parse(result.bytes.toString());
   checkStatus(value);
-  if (!object(value.response) || !Array.isArray(value.response.records)) usage('SOA read requires complete zone records');
+  if (!object(value.response) || !Array.isArray(value.response.records)) usage('SOA read requires apex records');
   const soa = value.response.records.find(record => object(record) && record.type === 'SOA' && domainName(String(record.name)) === domainName(String(parameters.zone)));
   if (!object(soa) || !object(soa.rData) || !Number.isSafeInteger(soa.rData.serial)) usage('Selected zone SOA serial is missing');
   return Number(soa.rData.serial);
