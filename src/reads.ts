@@ -130,9 +130,8 @@ export async function readOperation(profile: Profile, command: string, token: st
     }
     return response!;
   };
-  const paged = ['OP-020', 'OP-138'].includes(contract.id);
-  const pageSizeField = contract.id === 'OP-020' ? 'zonesPerPage' : 'entriesPerPage';
-  if (paged) {
+  const { pageSizeField } = contract;
+  if (pageSizeField) {
     if (!form.has('pageNumber')) form.set('pageNumber', '1');
     if (!form.has(pageSizeField)) form.set(pageSizeField, '100');
   }
@@ -180,7 +179,7 @@ export async function readOperation(profile: Profile, command: string, token: st
   let complete = true;
   let continuation: number | undefined;
   let stoppedBy: string | undefined;
-  if (paged && listKey) {
+  if (pageSizeField && listKey) {
     const validPage = (value: Record<string, unknown>, page: number) => Array.isArray(value[listKey]) && value[listKey].length <= rowLimit &&
       (value.pageNumber === page || (contract.id === 'OP-020' && value.pageNumber === 0 &&
         value.totalPages === 0 && value.totalZones === 0 && (value[listKey] as unknown[]).length === 0));

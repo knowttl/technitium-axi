@@ -26,17 +26,19 @@ Known passwords, TSIG shared secrets and token values are excluded from generic 
 Session output preserves the existing typed identity and permission projection.
 Opaque app configuration produces only metadata, even when its keys do not look like secrets.
 App configuration accepts string or null values; exact values remain available only in protected results.
-`--full` expands the approved projection, not the set of confidential fields allowed into stdout.
-The collection, field-selection, paging and retry controls below apply to the additional read commands; `status` and `user session get` retain the interfaces described in the [README](../README.md).
+`--full` expands the approved projection within the same confidentiality limits.
+Command help and inventory list the controls available for each read.
+`status` and `user session get` retain the interfaces described in the [README](../README.md).
 
 Collections default to at most 100 rows with four summary fields per object row.
 `--fields` selects documented fields on the primary object collection, or response fields for a detail read.
 `--full` permits up to 10,000 rows per collection and expands summary fields.
 Strings are bounded to 1,000 characters by default and 1,000,000 with `--full`.
+Prometheus text previews are bounded to 1,000 characters by default and 100,000 with `--full`.
 The output reports truncation, returned and available collection counts, request/page counts and completion.
 Provider totals remain provider totals; missing totals are never invented.
 
-Zone and query-log reads request vendor pages and expose `nextPage` when more data remains.
+Zone lists and log queries support `--max-pages` and expose `nextPage` when more data remains.
 Requested page sizes must fit within the row limit of 100 by default or 10,000 with `--full`.
 `--full` follows pages until completion or a cap is reached, deduplicating zone names or query-log row numbers.
 If the next page would exceed the row limit, the result keeps the completed pages and points `nextPage` to the first undelivered page.

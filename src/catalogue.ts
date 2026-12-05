@@ -4,7 +4,7 @@ import { writeContracts, writeFlags, recordFamilies } from './write-contracts.js
 import { settingsFields, dhcpFields, identityFields } from './configuration.js';
 import { routing } from './routing.js';
 
-export const readFlags = ['--json', '--help', '--config', '--profile', '--result-file', '--fields', '--full', '--max-bytes', '--max-requests', '--max-pages', '--max-elapsed-ms'];
+const readFlags = ['--json', '--help', '--config', '--profile', '--result-file'];
 
 export const commands = [
   { command: 'schema', description: 'Show the credential profile JSON Schema', effect: 'local', arguments: [], flags: ['--json', '--help'] },
@@ -19,7 +19,12 @@ export const commands = [
   { command: 'doctor', description: 'Verify credential protection and perform one bounded session read', effect: 'read', arguments: [], flags: ['--json', '--help', '--config', '--profile'] },
   ...readContracts.filter(item => !['OP-001', 'OP-006'].includes(item.id)).map(item => ({
     command: item.command, description: `Read ${item.command}`, effect: 'read', operation: item.id, routing: routing(item.id),
-    arguments: item.parameters, flags: [...readFlags, ...item.parameters.map(parameter => parameter.flag)],
+    arguments: item.parameters, flags: [
+      ...readFlags,
+      ...(item.kind === 'json' && item.id !== 'OP-075' ? ['--fields', '--full'] : item.kind === 'prometheus-text' ? ['--full'] : []),
+      '--max-bytes', '--max-requests', ...(item.pageSizeField ? ['--max-pages'] : []), '--max-elapsed-ms',
+      ...item.parameters.map(parameter => parameter.flag),
+    ],
     ...(['OP-084', 'OP-125'].includes(item.id) ? { archive: archiveContract } : {}),
   })),
   ...writeContracts.map(item => ({ command: item.command, description: `Preview or execute ${item.command}`, effect: item.id === 'OP-077' ? 'conditional' : 'write', operation: item.id,

@@ -28,14 +28,20 @@ export async function main(args: string[]): Promise<void> {
       ...readContracts.flatMap(item => item.parameters.map(parameter => parameter.flag))]);
     const positional: string[] = [];
     const flags = new Set<string>();
+    let missingValueFlag: string | undefined;
     for (let i = 0; i < args.length; i++) {
       const arg = args[i]!;
       if (!arg.startsWith('-')) { positional.push(arg); continue; }
       if (flags.has(arg)) throw new ToolError('USAGE', 'Repeated flag', 'Provide each flag once');
       flags.add(arg);
       if (valueFlags.has(arg)) {
-        const value = args[++i];
-        if (value === undefined || value.startsWith('-') || (value === '' && ['--config', '--profile', '--result-file', '--input-file'].includes(arg))) throw new ToolError('USAGE', 'Flag requires a value', `Use ${arg} <value>`);
+        const value = args[i + 1];
+        const hasValue = value !== undefined && !value.startsWith('-');
+        if (hasValue) i++;
+        if (!hasValue || (value === '' && ['--config', '--profile', '--result-file', '--input-file'].includes(arg))) {
+          missingValueFlag ??= arg;
+          continue;
+        }
         if (arg === '--config') options.config = value;
         else if (arg === '--profile') options.profile = value;
         else if (arg === '--result-file') options.resultFile = value;
@@ -49,6 +55,7 @@ export async function main(args: string[]): Promise<void> {
     const selected = commands.filter(item => requestedCommand === item.command || requestedCommand.startsWith(`${item.command} `)).sort((a, b) => b.command.length - a.command.length)[0];
     const allowed: readonly string[] = selected ? [...selected.flags, '--version', '-v', '-V'] : help.flags;
     if ([...flags].some(flag => !allowed.includes(flag))) throw new ToolError('USAGE', 'Unknown or prohibited flag', `Valid flags: ${allowed.join(', ')}`);
+    if (missingValueFlag) throw new ToolError('USAGE', 'Flag requires a value', `Use ${missingValueFlag} <value>`);
     if (command && selected?.command !== requestedCommand) throw new ToolError('USAGE', 'Unknown command or unexpected argument', 'Run technitium-axi --help');
     if (args.some(arg => ['--version', '-v', '-V'].includes(arg))) {
       console.log((JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version);

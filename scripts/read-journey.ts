@@ -116,6 +116,33 @@ export async function readJourney({ task, temporary, env, run, executable, vendo
       });
       checks.push('packaged-toon-2.3.1-collections-compatibility');
       const inventory = await success(['inventory']) as Inventory;
+      const readControls = ['--fields', '--full', '--max-pages'];
+      const expectedControls = [
+        ['zone export', []],
+        ['dashboard metrics text', ['--full']],
+        ['dashboard metrics json', ['--fields', '--full']],
+        ['app config get', []],
+        ['zone list', readControls],
+        ['log query', readControls],
+      ] as const;
+      for (const [command, controls] of expectedControls) {
+        const entry = inventory.commands.find(item => item.command === command)!;
+        assert.deepEqual(entry.flags.filter(flag => readControls.includes(flag)), controls, `${command} inventory read controls`);
+      }
+      if (!invokeHosted) {
+        const help = await success(['zone', 'export', '--help']);
+        assert.deepEqual(help.flags, ['--json', '--help', '--config', '--profile', '--result-file',
+          '--max-bytes', '--max-requests', '--max-elapsed-ms', '--node', '--zone']);
+        await fail(['zone', 'export', '--zone', 'example.test', '--full'], 'USAGE');
+        for (const flag of ['--fields', '--max-pages']) {
+          for (const args of [['zone', 'export', flag], [flag, '--help', 'zone', 'export']]) {
+            const unsupported = await fail(args, 'USAGE');
+            assert.deepEqual(unsupported.help, [`Valid flags: ${[...help.flags, '--version', '-v', '-V'].join(', ')}`], args.join(' '));
+          }
+        }
+        const missing = await fail(['zone', 'export', '--zone'], 'USAGE');
+        assert.deepEqual(missing.help, ['Use --zone <value>']);
+      }
       assert.deepEqual(inventory.commands.filter(command => command.operation && command.effect === 'read').map(command => command.operation).sort(),
         ['OP-001', 'OP-006', ...matrix.operations.map(row => row.operation)].sort());
       const writes = inventory.commands.filter(command => command.operation && command.effect !== 'read');
@@ -129,7 +156,7 @@ export async function readJourney({ task, temporary, env, run, executable, vendo
     }
     for (const row of matrix.operations.filter(row => row.kind === 'json')) {
       respond(row);
-      const args = [...argumentsFor(row), '--full'];
+      const args = [...argumentsFor(row), ...(row.operation === 'OP-075' ? [] : ['--full'])];
       const expectedForm = new URLSearchParams(row.parameters.filter(parameter => parameter.location === 'form').map(parameter => [parameter.name, parameter.requested]));
       const actual = await success(args);
       if (row.operation === 'OP-075') assert.equal(actual.sha256, hash(JSON.stringify(row.response)));
@@ -164,7 +191,8 @@ export async function readJourney({ task, temporary, env, run, executable, vendo
           ? { status: scenario.httpStatus, bytes: Buffer.alloc(0) }
           : { body: scenario.errorEnvelope ?? { status: 'ok', response } });
         const scenarioArgs = [...row.command.split(' '), ...row.parameters.filter(parameter => !(scenario.omitInputs ?? []).includes(parameter.name))
-          .flatMap(parameter => [parameter.flag, scenario.inputs?.[parameter.name] ?? parameter.requested]), '--full'];
+          .flatMap(parameter => [parameter.flag, scenario.inputs?.[parameter.name] ?? parameter.requested]),
+          ...(row.operation === 'OP-075' ? [] : ['--full'])];
         if (scenario.errorEnvelope) {
           const expected = scenario.errorEnvelope.errorMessage;
           const failure = await fail(scenarioArgs, 'UPSTREAM_ERROR');
@@ -289,7 +317,9 @@ export async function readJourney({ task, temporary, env, run, executable, vendo
     assert.equal(bounded.response.zones.length, 200);
     assert.equal(bounded.output.complete, false);
     assert.equal(bounded.output.nextPage, 3);
-    assert.deepEqual((await success(['zone', 'list', '--fields', 'name'])).response.zones[0], { name: 'z0.example.test' });
+    const selectedFields = await success(['zone', 'list', '--fields', 'name', '--full']);
+    assert.deepEqual(selectedFields.response.zones, zones.map(({ name }) => ({ name })));
+    assert.equal(selectedFields.output.complete, true);
     const large = Array.from({ length: 12001 }, (_, index) => ({ name: `large${index}.example.test` }));
     vendors.responders.set(row!.path, (_request, body) => {
       const params = new URLSearchParams(body.toString());
