@@ -37,7 +37,9 @@ The output reports truncation, returned and available collection counts, request
 Provider totals remain provider totals; missing totals are never invented.
 
 Zone and query-log reads request vendor pages and expose `nextPage` when more data remains.
+Requested page sizes must fit within the row limit of 100 by default or 10,000 with `--full`.
 `--full` follows pages until completion or a cap is reached, deduplicating zone names or query-log row numbers.
+If the next page would exceed the row limit, the result keeps the completed pages and points `nextPage` to the first undelivered page.
 The defaults are 10 pages, 12 requests, 30 seconds overall and 16 MiB of response bytes.
 `--max-pages`, `--max-requests`, `--max-elapsed-ms` and `--max-bytes` can lower those caps or raise them within the limits reported by input errors.
 A request lasts at most ten seconds.
@@ -47,7 +49,7 @@ A provider-total mismatch is incomplete rather than a claim of exhaustive covera
 
 One immediate retry is permitted for HTTP 429, 502, 503 or 504 within the request and elapsed caps.
 A nonzero Retry-After prevents an immediate retry and produces retry guidance.
-Single-use identities never retry.
+Single-use identities never retry and return at most one page, with `nextPage` when more data remains.
 Transport, malformed JSON, missing required fields, invalid credentials, second-factor requirements, permission denial, unavailable operations and vendor failures have structured errors.
 Vendor error messages have control characters removed and are limited to 300 characters; stack traces are not echoed.
 Permission rows require all three boolean grants (`canView`, `canModify`, `canDelete`); a missing grant is an invalid response.

@@ -290,6 +290,29 @@ export async function readJourney({ task, temporary, env, run, executable, vendo
     assert.equal(bounded.output.complete, false);
     assert.equal(bounded.output.nextPage, 3);
     assert.deepEqual((await success(['zone', 'list', '--fields', 'name'])).response.zones[0], { name: 'z0.example.test' });
+    const large = Array.from({ length: 12001 }, (_, index) => ({ name: `large${index}.example.test` }));
+    vendors.responders.set(row!.path, (_request, body) => {
+      const params = new URLSearchParams(body.toString());
+      const pageNumber = Number(params.get('pageNumber'));
+      const pageSize = Number(params.get('zonesPerPage'));
+      return { body: { status: 'ok', response: { pageNumber, totalPages: Math.ceil(large.length / pageSize),
+        totalZones: large.length, zones: large.slice((pageNumber - 1) * pageSize, pageNumber * pageSize) } } };
+    });
+    for (const [pageSize, delivered, nextPage] of [[2000, 10000, 6], [3000, 9000, 4]] as const) {
+      const args = ['zone', 'list', '--full', '--zones-per-page', String(pageSize), '--max-pages', '6'];
+      const result = await success(args);
+      assert.equal(result.output.nextPage, nextPage, `Resume at the first undelivered page of ${pageSize} zones`);
+      assert.equal(result.output.complete, false);
+      assert.equal(result.output.pages, nextPage - 1);
+      assert.equal(result.response.zones.length, delivered);
+      const resumed = await success([...args, '--page-number', String(nextPage)]);
+      assert.equal(resumed.output.complete, true);
+      assert.deepEqual([...result.response.zones, ...resumed.response.zones], large, 'Continuation must deliver every zone exactly once');
+    }
+    const beforeOversized = vendors.traces.length;
+    await fail(['zone', 'list', '--full', '--zones-per-page', '10001'], 'USAGE');
+    await fail(['zone', 'list', '--zones-per-page', '101'], 'USAGE');
+    assert.equal(vendors.traces.length, beforeOversized, 'Oversized pages must be rejected before reaching the vendor');
     const empty = { pageNumber: 0, totalPages: 0, totalZones: 0, zones: [] };
     for (const args of [['zone', 'list'], ['zone', 'list', '--full'], ['zone', 'list', '--page-number', '2']]) {
       vendors.responders.set(row!.path, () => ({ body: { status: 'ok', response: empty } }));
@@ -324,6 +347,15 @@ export async function readJourney({ task, temporary, env, run, executable, vendo
     attempts = 0;
     await fail(argumentsFor(row!), 'UPSTREAM_HTTP');
     assert.equal(attempts, 1);
+    attempts = 0;
+    vendors.responders.set(row!.path, () => ++attempts === 1
+      ? { body: { status: 'ok', response: { zones: [zones[0]], pageNumber: 1, totalPages: 2, totalZones: 2 } } }
+      : { body: { status: 'invalid-token' } });
+    const singleUse = await success(['zone', 'list', '--full']);
+    assert.deepEqual(singleUse.response.zones, [zones[0]], 'Single-use paging must preserve the completed page');
+    assert.equal(singleUse.output.complete, false);
+    assert.equal(singleUse.output.nextPage, 2);
+    assert.equal(attempts, 1, 'Single-use paging must send exactly one vendor request');
     await configure('api');
     for (const [response, code] of [
       [{ status: 429, body: {}, headers: { 'retry-after': '9' } }, 'RATE_LIMITED'],
