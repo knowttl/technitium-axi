@@ -63,6 +63,8 @@ export async function usersJourney({ task, temporary, env, run, executable, vend
     return { result, bytes: await readFile(resultFile) };
   };
   let fault: string | undefined;
+  let loginUser = 'planner';
+  let loginIdentity = 'planner';
   let loginToken = issued;
   const changed = new Map<string, Record<string, string>>();
   const sessions = new Map<string, { type: string; tokenName?: string | undefined }>();
@@ -72,12 +74,12 @@ export async function usersJourney({ task, temporary, env, run, executable, vend
     const acquisition = id === '002' || id === '003' && p.pass !== undefined;
     assert.equal(incoming.headers.authorization, acquisition ? undefined : `Bearer ${token}`);
     const expected = Object.fromEntries(Object.entries(parameters).map(([key, value]) => [key, (value as { env?: string })?.env ? (value as { env: string }).env === 'ACCOUNT_TOTP' ? totp : password : String(value)]));
-    if (id === '002') expected.includeInfo = 'true';
+    if (id === '002') Object.assign(expected, { user: loginUser, includeInfo: 'true' });
     if (id === '003' && acquisition) Object.assign(expected, { user: 'planner', pass: password, totp });
     assert.deepEqual(p, expected);
     if (fault) return { body: { status: fault } };
     changed.set(id, p);
-    if (id === '002') return { body: { status: 'ok', username: 'planner', token: loginToken, info: { permissions: { Administration: { canModify: true } } } } };
+    if (id === '002') return { body: { status: 'ok', username: loginIdentity, token: loginToken, info: { permissions: { Administration: { canModify: true } } } } };
     if (id === '003') sessions.set(secret, { type: 'ApiToken', tokenName: p.tokenName });
     if (id === '003') return { body: { status: 'ok', username: 'planner', tokenName: p.tokenName, token: secret } };
     if (id === '004') return { body: { status: 'ok', response: { username: 'planner', token: secret } } };
@@ -262,6 +264,26 @@ export async function usersJourney({ task, temporary, env, run, executable, vend
         assert.equal(vendors.traces.length, before + 1, 'Authentication failure must not retry or acquire a wider identity');
       }
       fault = undefined;
+      if (id === '002') {
+        await configure({ username: 'Planner', token: { stored: true } });
+        loginUser = 'PLANNER';
+        const login = { ...parameters, user: loginUser };
+        const before = vendors.traces.length;
+        await failure('USAGE', 'user login', { ...login, user: 'other' });
+        assert.equal(vendors.traces.length, before, 'A different requested account must be rejected before dispatch');
+        const authenticated = await execute('user login', login);
+        assert.equal(authenticated.result.username, 'planner');
+        vendors.tokens.set('alpha', issued);
+        assert.equal((await success('user session get')).username, 'planner');
+        loginIdentity = 'other';
+        loginToken = secret;
+        const rejected = await success('user login', login);
+        await failure('OUTCOME_UNKNOWN', 'user login', login, ['--execute', '--confirm', rejected.preview.digest]);
+        assert.equal((await success('user session get')).username, 'planner', 'A different returned account cannot replace the stored session');
+        loginUser = 'planner';
+        loginIdentity = 'planner';
+        loginToken = issued;
+      }
       if (id === '003') {
         const minted = await execute('user create-token', { ...parameters, user: 'planner', pass: { env: 'ACCOUNT_PASS' }, totp: { env: 'ACCOUNT_TOTP' } });
         assert.equal(JSON.parse(minted.bytes.toString()).token, secret);

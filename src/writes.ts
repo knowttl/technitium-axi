@@ -10,7 +10,7 @@ import { PrivateFiles } from './private-file.js';
 import { checkStatus, Redactor, vendorMessage, vendorRead, vendorRequest } from './vendor.js';
 import { recordFamilies, recordTypeNames } from './write-contracts.js';
 import type { WriteContract } from './write-contracts.js';
-import { settingsFields, dhcpFields, identityFields, validateIdentity, validateConfiguration, configurationForm, settingValue, dhcpValue, validateDhcp } from './configuration.js';
+import { settingsFields, dhcpFields, identityFields, validateIdentity, validateConfiguration, configurationForm, settingValue, dhcpValue, validateDhcp, validateDhcpSetField, validateDhcpNetwork } from './configuration.js';
 import { validateUploadArchive } from './archive-contract.js';
 import { clusterState, clusterMatches, clusterPreview, validateCluster, clusterTimers } from './cluster.js';
 import type { ClusterState } from './cluster.js';
@@ -54,22 +54,25 @@ function permissionRows(key: string, value: unknown): Record<string, unknown>[] 
 }
 
 function address(value: string): string {
-  if (isIP(value) === 6) return new URL(`http://[${value}]/`).hostname.slice(1, -1);
-  return value;
+  if (isIP(value) !== 6) return value;
+  const [ip, scope] = value.split('%');
+  const normalized = new URL(`http://[${ip}]/`).hostname.slice(1, -1);
+  return scope === undefined ? normalized : `${normalized}%${scope}`;
 }
 
 function network(value: string): string {
   const denied = value.startsWith('!');
-  const [ip, suffix] = (denied ? value.slice(1) : value).split('/');
-  const version = isIP(ip!);
+  const [literal, suffix] = (denied ? value.slice(1) : value).split('/');
+  const version = isIP(literal!);
   if (!version) return value;
   const bits = version === 4 ? 32 : 128;
   const prefix = suffix === undefined ? bits : Number(suffix);
   if (!Number.isInteger(prefix) || prefix < 0 || prefix > bits) return value;
+  const [ip, scope] = address(literal!).split('%');
   let words: string[];
   if (version === 4) words = ip!.split('.');
   else {
-    const [left, right] = address(ip!).split('::');
+    const [left, right] = ip!.split('::');
     const start = left ? left.split(':') : [];
     const end = right ? right.split(':') : [];
     words = right === undefined ? start : [...start, ...Array(8 - start.length - end.length).fill('0'), ...end];
@@ -79,7 +82,7 @@ function network(value: string): string {
   const shift = BigInt(bits - prefix);
   const masked = (numeric >> shift) << shift;
   const result = Array.from({ length: version === 4 ? 4 : 8 }, (_, index) => Number((masked >> (BigInt((version === 4 ? 3 : 7) - index) * width)) & ((1n << width) - 1n)).toString(version === 4 ? 10 : 16)).join(version === 4 ? '.' : ':');
-  return `${denied ? '!' : ''}${address(result)}/${prefix}`;
+  return `${denied ? '!' : ''}${address(result)}${scope === undefined ? '' : `%${scope}`}/${prefix}`;
 }
 
 function settingsAddress(value: string): string {
@@ -284,7 +287,7 @@ export async function writeInput(contract: WriteContract, path?: string): Promis
         (typeof value.file === 'string' && isAbsolute(value.file)))) usage('Secret fields require an environment or protected absolute file SecretRef');
     } else {
       if (contract.id === 'OP-080') validateConfiguration(settingsFields[key]!, value);
-      else if (contract.id === 'OP-092') validateDhcp(key, value);
+      else if (contract.id === 'OP-092') validateDhcpSetField(key, value);
       else if (['OP-115', 'OP-142', 'OP-143'].includes(contract.id)) validateIdentity(key, value);
       else if (contract.id === 'OP-083' && key === 'minutes') {
         if (!Number.isSafeInteger(value) || Number(value) <= 0 || Number(value) > 2147483647) usage('Minutes must be a positive 32-bit integer');
@@ -323,6 +326,7 @@ export async function writeInput(contract: WriteContract, path?: string): Promis
       else validateValue(key, baselineValue(key, value));
     }
   } else if (input.baseline !== undefined) usage('Baseline is not supported by this operation');
+  if (contract.id === 'OP-092') validateDhcpNetwork(parameters);
   if (input.upload !== undefined) {
     if (!['OP-022', 'OP-023', 'OP-072', 'OP-073', 'OP-085'].includes(contract.id) || !object(input.upload) || Object.keys(input.upload).some(key => !['file', 'format'].includes(key)) || typeof input.upload.file !== 'string' || !isAbsolute(input.upload.file)) usage('Upload requires a protected absolute file for a supported upload operation');
     if (input.upload.format !== undefined && !['multipart', 'text'].includes(String(input.upload.format))) usage('Upload format must be multipart or text');
@@ -452,7 +456,8 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
   if (contract.id === 'OP-126' && clusterBefore && Number(parameters.configRefreshIntervalSeconds ?? clusterBefore.configRefreshIntervalSeconds) <= Number(parameters.heartbeatRefreshIntervalSeconds ?? clusterBefore.heartbeatRefreshIntervalSeconds)) usage('Config refresh interval must exceed heartbeat refresh interval');
   const acquisition = contract.id === 'OP-002' || contract.id === 'OP-003' && parameters.pass !== undefined;
   if (['OP-003', 'OP-004', 'OP-008', 'OP-009', 'OP-010', 'OP-011', 'OP-013'].includes(contract.id) && !acquisition && profile.tokenKind !== 'session') throw new ToolError('TOKEN_KIND', 'A Standard session is required', 'Explicitly sign in with a session profile', 1);
-  if (contract.id === 'OP-002' && (profile.tokenKind !== 'session' || !profile.username || profile.username !== parameters.user)) usage('Login requires a session profile whose username matches user');
+  if (contract.id === 'OP-002' && (profile.tokenKind !== 'session' || !profile.username || typeof parameters.user !== 'string'
+    || profile.username.toLowerCase() !== parameters.user.toLowerCase())) usage('Login requires a session profile whose username matches user');
   if (contract.id === 'OP-002') parameters.includeInfo = true;
   let route: { requested: string; effective: string; caller: string } | undefined;
   if (['OP-116', 'OP-117'].includes(contract.id)) {
@@ -593,6 +598,7 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
       });
       baseline = selectBaseline(contract, parameters, baselineFields, response);
       if (canonical(baseline.selected) !== canonical(selectedValues(baselineInput!, contract.id === 'OP-092'))) throw new ToolError('CONFLICT', 'Selected baseline changed after preview', 'Read the selected values and preview a new explicit replacement', 1);
+      if (contract.id === 'OP-092') validateDhcpNetwork(parameters, response);
       if (contract.id === 'OP-092' && Object.hasOwn(parameters, 'dnsServers') && parameters.useThisDnsServer === undefined) {
         if (typeof response.useThisDnsServer !== 'boolean') throw new ToolError('UPSTREAM_INVALID', 'Selected scope DNS mode is missing or invalid', 'Check the selected scope and server API version', 1);
         if (response.useThisDnsServer) usage('dnsServers is ignored in the current mode. Set useThisDnsServer to false and include its current value in the baseline');
@@ -688,7 +694,8 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
       if (contract.id === 'OP-099' && (typeof credential.username !== 'string' || credential.username.toLowerCase() !== String(parameters.user).toLowerCase() || credential.tokenName !== parameters.tokenName)) throw new Error('Issued token does not match the selected user and name');
     }
     if (contract.id === 'OP-002') {
-      if (value.username !== profile.username || typeof value.token !== 'string' || !object(value.info) || !object(value.info.permissions)) throw new Error('Issued identity does not match the selected profile');
+      if (typeof value.username !== 'string' || value.username.toLowerCase() !== profile.username?.toLowerCase()
+        || typeof value.token !== 'string' || !object(value.info) || !object(value.info.permissions)) throw new Error('Issued identity does not match the selected profile');
       if (Object.values(value.info.permissions).some(permission => !object(permission) || Object.values(permission).some(flag => typeof flag !== 'boolean'))) throw new Error('Invalid permission response');
       await storeSession(identity, profile, value.token);
     }
