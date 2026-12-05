@@ -479,30 +479,29 @@ export async function settingsJourney({ task, directory, env, run, executable, v
     await configure([id.slice(3)]);
     let logs = ['2024-01-01', '2024-01-02'];
     let revision = 1;
-    let now = Date.parse('2024-01-01T00:00:00Z');
-    let until: number | undefined;
+    let input = { parameters };
     let calls = 0;
     let fault = false;
     vendors.responders.set(path!, (incoming, bytes) => {
       assert.equal(incoming.headers.authorization, `Bearer ${token}`);
-      assert.deepEqual(Object.fromEntries(new URLSearchParams(bytes.toString())), Object.fromEntries(Object.entries(parameters).map(([key, value]) => [key, String(value)])));
+      assert.deepEqual(Object.fromEntries(new URLSearchParams(bytes.toString())), Object.fromEntries(Object.entries(input.parameters).map(([key, value]) => [key, String(value)])));
       calls++;
       if (fault) return { body: { status: 'error' } };
       if (id === 'B4.OP-082') revision = 2;
-      if (id === 'B4.OP-083') until = now + parameters!.minutes! * 60000;
       if (id === 'B4.OP-136') logs = logs.filter(log => log !== parameters!.log);
       if (id === 'B4.OP-137') logs = [];
-      return { body: { status: 'ok', response: until ? { temporaryDisableBlockingTill: new Date(until).toISOString() } : {} } };
+      const { minutes } = input.parameters;
+      const response = minutes === undefined ? {} : { temporaryDisableBlockingTill: new Date(Date.UTC(2024, 0, 1, 0, minutes)).toISOString() };
+      return { body: { status: 'ok', response } };
     });
-    const input = { parameters };
     const result = await execute(command!, input);
     assert.equal(calls, 1);
     if (id === 'B4.OP-082') assert.equal(revision, 2);
     if (id === 'B4.OP-083') {
       assert.equal((result.response as { temporaryDisableBlockingTill: string }).temporaryDisableBlockingTill, '2024-01-01T00:05:00.000Z');
-      assert.equal(now < until!, true);
-      now = until!;
-      assert.equal(now < until!, false);
+      input = { parameters: { minutes: 10 } };
+      const extended = await execute(command!, input);
+      assert.equal((extended.response as { temporaryDisableBlockingTill: string }).temporaryDisableBlockingTill, '2024-01-01T00:10:00.000Z');
       await failure('USAGE', command!, { parameters: { minutes: 0 } });
     }
     if (id === 'B4.OP-136') assert.deepEqual(logs, ['2024-01-02']);
@@ -511,7 +510,7 @@ export async function settingsJourney({ task, directory, env, run, executable, v
     const preview = await success(command!, input);
     await failure('UPSTREAM_ERROR', command!, input, ['--execute', '--confirm', preview.preview.digest]);
     await failure('REPLAY_DENIED', command!, input, ['--execute', '--confirm', preview.preview.digest]);
-    assert.equal(calls, 2);
+    assert.equal(calls, id === 'B4.OP-083' ? 3 : 2);
   }
   for (const stateRoot of stateRoots) {
     const journal = join(stateRoot, 'technitium-axi', 'writes.log.d');
