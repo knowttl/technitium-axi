@@ -41,13 +41,13 @@ The interrupted configuration write checks disable that cache so the injected fi
 Discovery commands make zero vendor requests.
 B1.02 and the credential journeys start two disposable HTTPS boundaries with synthetic identities.
 Status and session fixtures follow the vendor top-level JSON response shapes.
-`npm run test:users` covers explicit login, bound session storage and removal, user mutations, protected issuance, admin sessions, accounts, groups and section permissions, and actual SSO caller authorization through a secondary-to-primary HTTPS proxy fixture.
+The B5 user journeys run by `npm test` cover explicit login, bound session storage and removal, user mutations, protected issuance, admin sessions, accounts, groups and section permissions, and actual SSO caller authorization through a secondary-to-primary HTTPS proxy fixture.
 It also runs `B5.sso-ldap` for partial SSO/LDAP settings updates, protected secrets, lost SSO restart responses and LDAP bind admission.
 The five individual tasks `B5.OP-115`, `B5.OP-116`, `B5.OP-117`, `B5.OP-142` and `B5.OP-143` accept `--paths native --offline`.
 Run the admin matrix alone with `npm run check:journey -- --task B5.admin-accounts --paths native --offline`; its individual plan IDs are defined in [admin-accounts-journey.ts](../scripts/admin-accounts-journey.ts).
 Every B5 identity, user and admin account task also accepts its individual plan ID through `check:journey -- --task <id> --paths native --offline`.
 The B5 protected-result journey repeats the restore secrets and custody-denial checks.
-`npm test` also runs the `B5.03` task selected by `npm run test:cluster` for the cluster routing and lifecycle matrix, including the protected configuration transfer read.
+`npm test` also runs the `B5.03` task for the cluster routing and lifecycle matrix, including the protected configuration transfer read.
 Run an individual lifecycle task with `npm run check:journey -- --task B5.OP-119 --paths native --offline`, replacing `119` with an ID from [cluster-journey.ts](../scripts/cluster-journey.ts).
 These cluster journeys use synthetic HTTPS boundaries and accept only the native path; hosted write proof remains a separate release-candidate check.
 
@@ -210,6 +210,7 @@ The HTTPS fixture loads a checked-in, test-only localhost key and certificate an
 Owned server processes, temporary CA certificate copies, database, sessions and temporary installations are removed after the run.
 
 Credential tasks are B1.03, B1.04 and B1.CR-001, B1.CR-002, B1.CR-003, B1.CR-004, B1.CR-005, B1.CR-008, B1.CR-011 and B1.CR-012.
+`npm test` runs `B1.03` and `B1.04`, which contain the checks of every individual `B1.CR` task.
 Each uses the same selector form as the package tasks.
 
 ```sh
