@@ -13,6 +13,7 @@ const gatePhrases = [
   'no-mistakes lint step',
   'no-mistakes review',
   'no-mistakes runs',
+  'runs no-mistakes',
   'no-mistakes validates',
   'validated by no-mistakes',
   'gated by no-mistakes',
@@ -48,7 +49,7 @@ async function findOffenders(base: string): Promise<string[]> {
       throw error;
     }
     text.split('\n').forEach((line, index) => {
-      const lower = line.toLowerCase();
+      const lower = line.replaceAll('`', '').toLowerCase();
       if (gatePhrases.some((phrase) => lower.includes(phrase))) offenders.push(`${relative(base, path)}:${index + 1}: ${line.trim()}`);
     });
   }
