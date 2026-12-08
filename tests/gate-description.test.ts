@@ -68,6 +68,14 @@ test('a gate sentence naming no-mistakes in place of the check command is flagge
   } finally { await rm(temporary, { recursive: true, force: true }); }
 });
 
+test('an emphasized gate command is flagged', async () => {
+  const temporary = await mkdtemp(join(tmpdir(), 'technitium-gate-'));
+  try {
+    await writeFile(join(temporary, 'README.md'), "The maintainer's merge gate runs **no-mistakes** and an independent review.\n");
+    assert.equal((await findOffenders(temporary)).length, 1);
+  } finally { await rm(temporary, { recursive: true, force: true }); }
+});
+
 test('the check command prepares the dependency cache', async () => {
   const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')) as { scripts: Record<string, string> };
   assert.match(manifest.scripts['test:selective'] ?? '', /npm run prepare:cache/);
