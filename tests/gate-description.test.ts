@@ -70,5 +70,5 @@ test('a gate sentence naming no-mistakes in place of the check command is flagge
 
 test('the check command prepares the dependency cache', async () => {
   const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')) as { scripts: Record<string, string> };
-  assert.match(manifest.scripts['test:selective'], /npm run prepare:cache/);
+  assert.match(manifest.scripts['test:selective'] ?? '', /npm run prepare:cache/);
 });
