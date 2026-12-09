@@ -1,19 +1,19 @@
 import assert from 'node:assert/strict';
 import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const gateName = /(?<![.\w/-])no-mistakes(?![\w-])/i;
+const gateName = /(?<![\w/-])no-mistakes(?![\w-])/i;
 
 async function markdownFiles(directory: string): Promise<string[]> {
   const found: string[] = [];
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     const path = join(directory, entry.name);
     if (entry.isDirectory()) found.push(...await markdownFiles(path));
-    else if (entry.name.endsWith('.md')) found.push(path);
+    else if (/\.(md|markdown)$/i.test(entry.name)) found.push(path);
   }
   return found;
 }
@@ -27,7 +27,7 @@ async function findOffenders(base: string): Promise<string[]> {
   const files = [
     ...['AGENTS.md', 'CLAUDE.md', 'CONTRIBUTING.md', 'README.md'].map((name) => join(base, name)),
     ...docs.filter((path) => !relative(join(base, 'docs'), path).startsWith('design/'))
-  ].filter((path) => !/(^|\/)CHANGELOG[^/]*$/i.test(path));
+  ].filter((path) => !/^CHANGELOG(\.[^.]+)?$/i.test(basename(path)));
   const offenders: string[] = [];
   for (const path of files) {
     if (!(await exists(path))) continue;
