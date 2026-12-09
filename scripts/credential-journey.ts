@@ -1,4 +1,5 @@
 import type { JourneyContext } from './journey-types.ts';
+import { interruptSource } from './interrupt-library.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { chmod, mkdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
@@ -125,15 +126,14 @@ export async function credentialJourney({ task, temporary, env, run, executable,
       assert.equal((await stat(target)).mode & 0o777, 0o600);
       assert.equal((await stat(join(directory, 'protected'))).mode & 0o777, 0o700);
       const before = await readFile(target);
-      // Inject process interruption at the real libc file boundary, outside the product.
       const source = join(directory, 'interrupt.c');
       const library = join(directory, 'interrupt.so');
-      await writeFile(source, '#define _GNU_SOURCE\n#include <dlfcn.h>\n#include <stdlib.h>\n#include <string.h>\n#include <unistd.h>\n#include <fcntl.h>\n#include <stdarg.h>\nint fsync(int fd) { if (!strcmp(getenv("INTERRUPT_AT"),"fsync")) _exit(86); return ((int(*)(int))dlsym(RTLD_NEXT,"fsync"))(fd); }\nint rename(const char*a,const char*b) { if (!strcmp(getenv("INTERRUPT_AT"),"replace") && strstr(a,".tmp")) _exit(86); return ((int(*)(const char*,const char*))dlsym(RTLD_NEXT,"rename"))(a,b); }\nint open64(const char*p,int f,...) { mode_t m=0; if(f & O_CREAT) { va_list v; va_start(v,f); m=va_arg(v,int); va_end(v); } int fd=((int(*)(const char*,int,...))dlsym(RTLD_NEXT,"open64"))(p,f,m); if (strstr(p,".tmp") && !strcmp(getenv("INTERRUPT_AT"),"create")) _exit(86); return fd; }\nint open(const char*p,int f,...) { mode_t m=0; if(f & O_CREAT) { va_list v; va_start(v,f); m=va_arg(v,int); va_end(v); } int fd=((int(*)(const char*,int,...))dlsym(RTLD_NEXT,"open"))(p,f,m); if (strstr(p,".tmp") && !strcmp(getenv("INTERRUPT_AT"),"create")) _exit(86); return fd; }\n');
+      await writeFile(source, interruptSource);
       const built = await run('cc', ['-shared', '-fPIC', '-o', library, source, '-ldl'], { env: base });
       assert.equal(built.code, 0, built.stderr);
       for (const boundary of ['create', 'fsync', 'replace']) {
         const result = await run(executable, ['config', 'import', '--input-file', input, '--config', target],
-          { env: { ...base, LD_PRELOAD: library, INTERRUPT_AT: boundary, NODE_DISABLE_COMPILE_CACHE: '1' } });
+          { env: { ...base, LD_PRELOAD: library, INTERRUPT_AT: boundary, INTERRUPT_TARGET: target, NODE_DISABLE_COMPILE_CACHE: '1' } });
         assert.equal(result.code, 86, `Interruption did not reach ${boundary}: ${result.stdout}${result.stderr}`);
         assert.deepEqual(await readFile(target), before);
       }

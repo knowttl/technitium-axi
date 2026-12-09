@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { chmod, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
+import { interruptSource } from '../scripts/interrupt-library.ts';
 import { PrivateFiles } from '../dist/private-file.js';
 
 const execute = promisify(execFile);
@@ -93,4 +94,25 @@ test('Windows environment-only profiles work when the default config is absent',
       origin: 'https://127.0.0.1:9443', tokenKind: 'api', tokenSource: { env: 'TECHNITIUM_AXI_TOKEN' } });
     assert.equal(result.stderr, '');
   } finally { await rm(temporary, { recursive: true, force: true }); }
+});
+
+test('interrupt library fires only for a create of the staging file under a .tmp TMPDIR', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'technitium-interrupt-'));
+  try {
+    const area = join(root, 'work.tmp');
+    await mkdir(area);
+    const source = join(root, 'interrupt.c');
+    const library = join(root, 'interrupt.so');
+    await writeFile(source, interruptSource);
+    await execute('cc', ['-shared', '-fPIC', '-o', library, source, '-ldl']);
+    const target = join(area, 'config.json');
+    await writeFile(target, 'data');
+    const env = { ...process.env, LD_PRELOAD: library, INTERRUPT_AT: 'create', INTERRUPT_TARGET: target, TMPDIR: area };
+    const code = async (script: string) => {
+      try { await execute(process.execPath, ['-e', script], { env }); return 0; } catch (error) { return (error as { code: number }).code; }
+    };
+    assert.equal(await code(`require('node:fs').readFileSync(${JSON.stringify(target)})`), 0);
+    assert.equal(await code(`require('node:fs').writeFileSync(${JSON.stringify(join(area, 'other.tmp'))}, 'x')`), 0);
+    assert.equal(await code(`require('node:fs').writeFileSync(${JSON.stringify(`${target}.abc.tmp`)}, 'x')`), 86);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
