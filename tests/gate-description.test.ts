@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict';
+import { access, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, relative } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const gateName = /(?<![.\w/-])no-mistakes(?![\w-])/i;
+
+async function markdownFiles(directory: string): Promise<string[]> {
+  const found: string[] = [];
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) found.push(...await markdownFiles(path));
+    else if (entry.name.endsWith('.md')) found.push(path);
+  }
+  return found;
+}
+
+async function exists(path: string): Promise<boolean> {
+  try { await access(path); return true; } catch { return false; }
+}
+
+async function findOffenders(base: string): Promise<string[]> {
+  const docs = (await exists(join(base, 'docs'))) ? await markdownFiles(join(base, 'docs')) : [];
+  const files = [
+    ...['AGENTS.md', 'CLAUDE.md', 'CONTRIBUTING.md', 'README.md'].map((name) => join(base, name)),
+    ...docs.filter((path) => !relative(join(base, 'docs'), path).startsWith('design/'))
+  ].filter((path) => !/(^|\/)CHANGELOG[^/]*$/i.test(path));
+  const offenders: string[] = [];
+  for (const path of files) {
+    if (!(await exists(path))) continue;
+    (await readFile(path, 'utf8')).split('\n').forEach((line, index) => {
+      if (gateName.test(line)) offenders.push(`${relative(base, path)}:${index + 1}: ${line.trim()}`);
+    });
+  }
+  if (await exists(join(base, '.no-mistakes.yaml'))) offenders.push('.no-mistakes.yaml: file exists');
+  return offenders;
+}
+
+test('instruction files and docs do not name the retired gate', async () => {
+  assert.deepEqual(await findOffenders(root), [], 'Describe the gate as the repository check command plus independent review');
+});
+
+test('an emphasized gate command is flagged', async () => {
+  const temporary = await mkdtemp(join(tmpdir(), 'technitium-gate-'));
+  try {
+    await writeFile(join(temporary, 'README.md'), "The maintainer's merge gate runs **no-mistakes** and an independent review.\n");
+    assert.equal((await findOffenders(temporary)).length, 1);
+  } finally { await rm(temporary, { recursive: true, force: true }); }
+});

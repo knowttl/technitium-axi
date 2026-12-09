@@ -361,15 +361,11 @@ Relative `caFile` paths resolve beside the config file that declares them; envir
 ## Development
 
 Use the Node version pinned in [.node-version](.node-version) and the npm version in the `packageManager` field of [package.json](package.json).
-On a fresh npm cache, run `npm ci` and the dry-run install while online to cache the runtime dependency metadata needed by the offline journeys and package contract.
+On a fresh npm cache, run `npm ci` and `npm run prepare:cache` while online to cache the runtime dependency metadata needed by the offline journeys and package contract.
 
 ```sh
 npm ci
-(
-  prefix=$(mktemp -d) || exit
-  trap 'rm -rf -- "$prefix"' EXIT
-  npm install --prefer-offline --ignore-scripts --no-package-lock --dry-run --prefix "$prefix" $(node -p "Object.entries(require('./package.json').dependencies).map(d => d.join('@')).join(' ')")
-)
+npm run prepare:cache
 npm run build
 npm run typecheck
 npm run check:generated
