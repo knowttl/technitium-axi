@@ -375,7 +375,8 @@ npm run check:journey -- --task B1.01 --paths native --offline
 Native checks run on Linux in a loopback-only network namespace.
 See [Offline package journeys](docs/offline-checks.md) for Docker and `unshare` setup, skip behavior and the full native and Artium checks.
 See [CONTRIBUTING.md](CONTRIBUTING.md) for test-quality rules.
-Release automation runs `npm run test:release` and installs the packed package for CLI smoke checks.
+Release automation builds, packs and publishes the package and does not run the test suite.
+Run `npm run test:release` locally for the credential validator, vendor fixture and private file tests.
 `npm test` also checks the packed file list, offline installation, CLI help/version, and published module imports in a network namespace.
 Run this check alone with `npm run test:contract`.
 
