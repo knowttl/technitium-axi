@@ -9,8 +9,8 @@ The Docker tier uses an x64 host and rootful daemon access, runs as the invoking
 On a cache miss, building the image from [scripts/netns.Dockerfile](../scripts/netns.Dockerfile) can require network access before the tests start.
 The checks also need OpenSSL and a C compiler for process-interruption checks, which the Docker image provides.
 If no tier is available, the helper prints `netns: skipped` with the reason and exits 0.
-The maintainer's merge gate runs `npm run test:selective` and an independent review.
-`npm run test:selective` wraps the test command with `TECHNITIUM_AXI_TEST_REQUIRE_NETNS=1`, which reports an unavailable tier and exits 2.
+The maintainer's merge gate runs `npm run test:full` and an independent review.
+`npm run test:full` wraps the test command with `TECHNITIUM_AXI_TEST_REQUIRE_NETNS=1`, which reports an unavailable tier and exits 2.
 `npm test` shares one namespace across its checks.
 [scripts/run-journeys.ts](../scripts/run-journeys.ts) runs the selected journey tasks at most eight at a time, each as its own `scripts/journey.ts` process with its own fake servers, configuration and temporary root, and prints every report in task order.
 The zone and apps-restore suites use the same pool through [scripts/journey-pool.ts](../scripts/journey-pool.ts).
