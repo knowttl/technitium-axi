@@ -10,11 +10,11 @@ import { promisify } from 'node:util';
 const execute = promisify(execFile);
 const root = fileURLToPath(new URL('..', import.meta.url));
 
-test('the start of the check command installs the pinned tools into a clean checkout', async () => {
+test('the start of test:full installs the pinned tools into a clean checkout', async () => {
   const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')) as { scripts: Record<string, string> };
-  const command = manifest.scripts['test:selective'] ?? '';
+  const command = manifest.scripts['test:full'] ?? '';
   const setup = command.slice(0, command.indexOf('npm run typecheck')).replace(/\s*&&\s*$/, '');
-  assert.notEqual(setup, '', 'test:selective must run setup before typecheck');
+  assert.notEqual(setup, '', 'test:full must run setup before typecheck');
   const clean = await mkdtemp(join(tmpdir(), 'technitium-clean-'));
   try {
     await cp(root, clean, {
