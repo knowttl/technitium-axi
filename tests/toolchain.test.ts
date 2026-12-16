@@ -10,6 +10,8 @@ import { callerToolchainPath, toolchainPath } from '../scripts/toolchain.ts';
 
 const execute = promisify(execFile);
 
+const forwardingShim = 'self=$(cd "${0%/*}" && pwd)\nrest=\nIFS=:\nfor entry in $PATH; do [ "$entry" = "$self" ] || rest="${rest:+$rest:}$entry"; done\nunset IFS\nPATH=$rest\nexec npm "$@"';
+
 async function directoryWith(parent: string, name: string, files: Record<string, string>): Promise<string> {
   const directory = join(parent, name);
   await mkdir(directory);
@@ -41,6 +43,7 @@ test('a controlled directory leads, then the running node directory and the fall
     const path = toolchainPath(npmDirectory, join(nodeDirectory, 'node'), ['/usr/bin']);
     const [controlled, ...rest] = path.split(delimiter);
     assert.deepEqual(rest, [nodeDirectory, '/usr/bin']);
+    assert.ok(controlled);
     assert.deepEqual((await readdir(controlled)).sort(), ['node', 'npm']);
   } finally { await rm(temporary, { recursive: true, force: true }); }
 });
@@ -48,6 +51,7 @@ test('a controlled directory leads, then the running node directory and the fall
 test('a caller PATH without npm links only node in the controlled directory', async () => {
   const [controlled, ...rest] = toolchainPath('', process.execPath, ['/usr/bin']).split(delimiter);
   assert.deepEqual(rest, [dirname(process.execPath), '/usr/bin']);
+  assert.ok(controlled);
   assert.deepEqual(await readdir(controlled), ['node']);
 });
 
@@ -106,4 +110,46 @@ test('a relative npm directory on the caller PATH still works when npm runs from
     process.chdir(originalDirectory);
     await rm(temporary, { recursive: true, force: true });
   }
+});
+
+test('a PATH-forwarding npm shim on the caller PATH does not re-enter the controlled npm wrapper', async () => {
+  const temporary = await mkdtemp(join(tmpdir(), 'technitium-toolchain-'));
+  try {
+    const pinnedDirectory = await directoryWith(temporary, 'pinned', { node: 'echo 24.14.0' });
+    const shimDirectory = await directoryWith(temporary, 'shim', {
+      npm: forwardingShim,
+    });
+    const npmDirectory = await directoryWith(temporary, 'npm', { node: 'echo 18.0.0', npm: 'echo "11.9.0 on $(node)"' });
+    const callerPath = [shimDirectory, pinnedDirectory, npmDirectory].join(delimiter);
+    const path = toolchainPath(callerPath, join(pinnedDirectory, 'node'), callerPath.split(delimiter));
+    const { stdout } = await execute('/bin/sh', ['-c', 'npm'], { env: { PATH: path }, timeout: 10000, killSignal: 'SIGKILL' });
+    assert.equal(stdout.trim(), '11.9.0 on 24.14.0');
+  } finally { await rm(temporary, { recursive: true, force: true }); }
+});
+
+const nestingNpm = 'if [ "$1" = nested ]; then echo "selected-npm on $(node)"; else npm nested; fi';
+
+test('nested npm invocations resolve to the selected npm and not a competing npm beside node', async () => {
+  const temporary = await mkdtemp(join(tmpdir(), 'technitium-toolchain-'));
+  try {
+    const pinnedDirectory = await directoryWith(temporary, 'pinned', { node: 'echo 24.14.0', npm: 'echo competing-npm' });
+    const npmDirectory = await directoryWith(temporary, 'npm', { npm: nestingNpm });
+    const callerPath = [npmDirectory, pinnedDirectory].join(delimiter);
+    const path = toolchainPath(callerPath, join(pinnedDirectory, 'node'), callerPath.split(delimiter));
+    const { stdout } = await execute('/bin/sh', ['-c', 'npm'], { env: { PATH: path }, timeout: 10000, killSignal: 'SIGKILL' });
+    assert.equal(stdout.trim(), 'selected-npm on 24.14.0');
+  } finally { await rm(temporary, { recursive: true, force: true }); }
+});
+
+test('nested npm invocations behind a PATH-forwarding npm shim reach the forwarded npm and not a competing npm beside node', async () => {
+  const temporary = await mkdtemp(join(tmpdir(), 'technitium-toolchain-'));
+  try {
+    const pinnedDirectory = await directoryWith(temporary, 'pinned', { node: 'echo 24.14.0', npm: 'echo competing-npm' });
+    const shimDirectory = await directoryWith(temporary, 'shim', { npm: forwardingShim });
+    const npmDirectory = await directoryWith(temporary, 'npm', { npm: nestingNpm });
+    const callerPath = [shimDirectory, npmDirectory, pinnedDirectory].join(delimiter);
+    const path = toolchainPath(callerPath, join(pinnedDirectory, 'node'), callerPath.split(delimiter));
+    const { stdout } = await execute('/bin/sh', ['-c', 'npm'], { env: { PATH: path }, timeout: 10000, killSignal: 'SIGKILL' });
+    assert.equal(stdout.trim(), 'selected-npm on 24.14.0');
+  } finally { await rm(temporary, { recursive: true, force: true }); }
 });
