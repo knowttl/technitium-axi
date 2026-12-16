@@ -90,3 +90,20 @@ test('the selected node and npm win over competing executables in each other dir
     assert.equal(await run('npm'), '11.9.0 on 24.14.0');
   } finally { await rm(temporary, { recursive: true, force: true }); }
 });
+
+test('a relative npm directory on the caller PATH still works when npm runs from another directory', async () => {
+  const temporary = await mkdtemp(join(tmpdir(), 'technitium-toolchain-'));
+  const originalDirectory = process.cwd();
+  try {
+    await directoryWith(temporary, 'bin', { npm: 'echo 11.9.0' });
+    await mkdir(join(temporary, 'elsewhere'));
+    process.chdir(temporary);
+    const path = toolchainPath('bin', process.execPath, []);
+    process.chdir(originalDirectory);
+    const { stdout } = await execute('/bin/sh', ['-c', 'npm'], { env: { PATH: path }, cwd: join(temporary, 'elsewhere') });
+    assert.equal(stdout.trim(), '11.9.0');
+  } finally {
+    process.chdir(originalDirectory);
+    await rm(temporary, { recursive: true, force: true });
+  }
+});
