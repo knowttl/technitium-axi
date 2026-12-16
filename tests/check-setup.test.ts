@@ -6,7 +6,6 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { callerToolchainPath } from '../scripts/toolchain.ts';
 
 const execute = promisify(execFile);
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -22,10 +21,7 @@ test('the start of test:full installs the pinned tools into a clean checkout', a
       recursive: true,
       filter: (source) => !/(^|\/)(node_modules|\.git|dist)$/.test(source)
     });
-    await execute('sh', ['-c', setup], {
-      cwd: clean,
-      env: { ...process.env, PATH: callerToolchainPath() }
-    });
+    await execute('sh', ['-c', setup], { cwd: clean });
     await access(join(clean, 'node_modules', '.bin', 'tsc'));
   } finally { await rm(clean, { recursive: true, force: true }); }
 });

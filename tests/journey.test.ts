@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { mkdtemp, readdir, rm, watch } from 'node:fs/promises';
+import { chmod, mkdtemp, readdir, rm, watch, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { fakeVendors } from '../scripts/vendor-fixture.ts';
-import { callerToolchainPath } from '../scripts/toolchain.ts';
 
 test('HTTPS fixture remains valid across a backward clock adjustment (issue #57)', async () => {
   const temporary = await mkdtemp(join(tmpdir(), 'technitium-certificate-'));
@@ -29,18 +28,18 @@ const isolated = process.platform === 'linux' && readFileSync('/proc/net/dev', '
   .map(line => line.split(':')[0]!.trim()).join() === 'lo';
 const namespaced = !isolated && 'runs below through scripts/netns.ts in a loopback-only network namespace';
 const cleanupTest = 'removes the installation root when a selected host path is unavailable';
+const selectedNpmTest = 'the npm that started the journey wins over an older system npm';
 const cancellationTest = 'cancellation removes active journey roots and exits';
 
 test('journey runner tests pass in a loopback-only network namespace', { skip: isolated }, t => {
   const env = { ...process.env };
-  env.PATH = callerToolchainPath(env.PATH);
   delete env.NODE_TEST_CONTEXT;
   const result = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/netns.ts', import.meta.url)),
     'node', '--test', '--test-reporter=tap', fileURLToPath(import.meta.url)], { encoding: 'utf8', env });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   const skipped = /^netns: skipped .*$/m.exec(result.stderr)?.[0];
   if (skipped) return t.skip(skipped);
-  for (const name of [cleanupTest, cancellationTest]) {
+  for (const name of [cleanupTest, selectedNpmTest, cancellationTest]) {
     assert.match(result.stdout, new RegExp(`^ok \\d+ - ${name}$`, 'm'));
   }
 });
@@ -66,6 +65,33 @@ for (const args of [
   const result = await start(args).finished;
   assert.notEqual(result.code, 0);
   assert.equal(result.stdout, '');
+});
+
+test('a journey started without npm stops with a clear message', async () => {
+  const env = { ...process.env };
+  delete env.npm_execpath;
+  const result = await start(['--task', 'B1.01', '--paths', 'native', '--offline'], env).finished;
+  assert.notEqual(result.code, 0);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /Start journeys through npm, for example: npm run check:journey/);
+});
+
+test(selectedNpmTest, { timeout: 60000, skip: namespaced }, async () => {
+  const temporary = await mkdtemp(join(tmpdir(), 'technitium-selected-npm-'));
+  const selectedNpm = join(temporary, 'npm-cli.js');
+  await writeFile(selectedNpm, '#!/bin/sh\necho "selected npm on node $(node --version)"\nexit 1\n');
+  await chmod(selectedNpm, 0o755);
+  const run = start(['--task', 'B6.01', '--paths', 'native', '--offline'],
+    { ...process.env, TMPDIR: temporary, npm_execpath: selectedNpm });
+  const stop = setTimeout(() => run.child.kill('SIGTERM'), 30000);
+  try {
+    const { stdout } = await run.finished;
+    assert.equal(JSON.parse(stdout).error.trim(), `selected npm on node ${process.version}`,
+      'The journey must run the selected npm and node, not the system copies');
+  } finally {
+    clearTimeout(stop);
+    await rm(temporary, { recursive: true, force: true });
+  }
 });
 
 test(cleanupTest, { skip: namespaced }, async () => {
