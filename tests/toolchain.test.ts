@@ -41,6 +41,7 @@ test('a controlled directory leads, then the running node directory and the fall
     const path = toolchainPath(npmDirectory, join(nodeDirectory, 'node'), ['/usr/bin']);
     const [controlled, ...rest] = path.split(delimiter);
     assert.deepEqual(rest, [nodeDirectory, '/usr/bin']);
+    assert.ok(controlled);
     assert.deepEqual((await readdir(controlled)).sort(), ['node', 'npm']);
   } finally { await rm(temporary, { recursive: true, force: true }); }
 });
@@ -48,6 +49,7 @@ test('a controlled directory leads, then the running node directory and the fall
 test('a caller PATH without npm links only node in the controlled directory', async () => {
   const [controlled, ...rest] = toolchainPath('', process.execPath, ['/usr/bin']).split(delimiter);
   assert.deepEqual(rest, [dirname(process.execPath), '/usr/bin']);
+  assert.ok(controlled);
   assert.deepEqual(await readdir(controlled), ['node']);
 });
 
