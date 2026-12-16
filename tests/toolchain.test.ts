@@ -74,3 +74,15 @@ test('no script or test prepends the node directory to PATH outside the toolchai
   }
   assert.deepEqual(offenders, []);
 });
+
+test('the selected node and npm win over competing executables in each other directory', async () => {
+  const temporary = await mkdtemp(join(tmpdir(), 'technitium-toolchain-'));
+  try {
+    const pinnedDirectory = await directoryWith(temporary, 'pinned', { node: 'echo 24.14.0' });
+    const npmDirectory = await directoryWith(temporary, 'npm', { node: 'echo 18.0.0', npm: 'echo "11.9.0 on $(node)"' });
+    const path = toolchainPath([pinnedDirectory, npmDirectory].join(delimiter), join(pinnedDirectory, 'node'), []);
+    const run = async (command: string) => (await execute('/bin/sh', ['-c', command], { env: { PATH: path } })).stdout.trim();
+    assert.equal(await run('node'), '24.14.0');
+    assert.equal(await run('npm'), '11.9.0 on 24.14.0');
+  } finally { await rm(temporary, { recursive: true, force: true }); }
+});
