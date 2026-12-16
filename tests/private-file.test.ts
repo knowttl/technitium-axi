@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { execFile, spawn } from 'node:child_process';
+import { access, chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { createServer } from 'node:net';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
+import { credentialRace } from '../scripts/credential-race.ts';
 import { interruptSource } from '../scripts/interrupt-library.ts';
+import type { Run } from '../scripts/journey-types.ts';
 import { PrivateFiles } from '../dist/private-file.js';
 
 const execute = promisify(execFile);
@@ -114,5 +117,60 @@ test('interrupt library fires only for a create of the staging file under a .tmp
     assert.equal(await code(`require('node:fs').readFileSync(${JSON.stringify(target)})`), 0);
     assert.equal(await code(`require('node:fs').writeFileSync(${JSON.stringify(join(area, 'other.tmp'))}, 'x')`), 0);
     assert.equal(await code(`require('node:fs').writeFileSync(${JSON.stringify(`${target}.abc.tmp`)}, 'x')`), 86);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+const raceEnvironment = { ...process.env, PATH: '/usr/bin:/bin' };
+const raceRun: Run = (executable, argv, options = {}) => new Promise((resolve, reject) => {
+  const child = spawn(executable, argv, { ...options, stdio: ['ignore', 'ignore', 'pipe'] });
+  let stderr = '';
+  child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+  child.once('error', reject);
+  child.once('close', code => resolve({ code, stdout: '', stderr }));
+});
+
+test('credential race library names why it cannot use its socket', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'technitium-race-'));
+  try {
+    await using race = await credentialRace(root, raceRun, raceEnvironment);
+    const staged = join(root, 'staged');
+    await writeFile(staged, '{}');
+    const login = [process.execPath, '-e', `require('node:fs').renameSync(${JSON.stringify(staged)}, ${JSON.stringify(join(root, 'credentials.json'))})`];
+    const lock = ['flock', staged, 'true'];
+    const long = `/tmp/${'x'.repeat(103)}`;
+    const missing = join(dirname(race.socket), 'missing.sock');
+    for (const [socket, reason] of [[long, 'path is 108 bytes, the limit is 107'], [missing, 'No such file or directory']] as const) {
+      for (const [boundary, [executable, ...argv]] of [['rename', login], ['flock', lock]] as const) {
+        await rm(join(root, 'credential-race.errors'), { force: true });
+        const message = `credential-race: cannot use socket ${socket}: ${reason}`;
+        await assert.rejects(race.explain((async () => {
+          const result = await raceRun(executable!, argv, { env: { ...raceEnvironment, ...race.environment(boundary), CREDENTIAL_RACE_SOCKET: socket } });
+          assert.deepEqual(result, { code: 87, stdout: '', stderr: `${message}\n` });
+          JSON.parse(result.stdout);
+        })()), { message });
+      }
+    }
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('concurrent credential races use separate private sockets and remove them', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'technitium-race-'));
+  const directories: string[] = [];
+  try {
+    const deep = join(root, 'd'.repeat(120));
+    await mkdir(deep);
+    await Promise.all([root, deep].map(async directory => {
+      await using race = await credentialRace(directory, raceRun, raceEnvironment);
+      await using server = createServer();
+      await new Promise<void>((resolve, reject) => server.once('error', reject).listen(race.socket, resolve));
+      directories.push(dirname(race.socket));
+      assert.equal((await stat(dirname(race.socket))).mode & 0o777, 0o700);
+      const connected = new Promise<void>(resolve => server.once('connection', socket => { socket.end(); resolve(); }));
+      const result = await raceRun('flock', [directory, 'true'], { env: { ...raceEnvironment, ...race.environment('flock') } });
+      assert.deepEqual(result, { code: 0, stdout: '', stderr: '' });
+      await connected;
+    }));
+    assert.equal(new Set(directories).size, 2);
+    for (const directory of directories) await assert.rejects(access(directory), { code: 'ENOENT' });
   } finally { await rm(root, { recursive: true, force: true }); }
 });
