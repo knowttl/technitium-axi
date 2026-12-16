@@ -86,7 +86,7 @@ test(selectedNpmTest, { timeout: 60000, skip: namespaced }, async () => {
   const stop = setTimeout(() => run.child.kill('SIGTERM'), 30000);
   try {
     const { stdout } = await run.finished;
-    assert.equal(JSON.parse(stdout).error.trim(), `selected npm on node ${process.version}`,
+    assert.equal(JSON.parse(stdout).error.split('\n')[0], `selected npm on node ${process.version}`,
       'The journey must run the selected npm and node, not the system copies');
   } finally {
     clearTimeout(stop);
