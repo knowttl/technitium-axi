@@ -1,6 +1,6 @@
 import { accessSync, chmodSync, constants, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, dirname, join } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 
 const systemDirectories = ['/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin'];
 
@@ -43,7 +43,8 @@ function controlledBin(npm: string | undefined, nodePath: string): string {
 // Node and npm can live in different directories (a Nix node beside a separate npm), and either directory can hold an older copy of the other tool.
 // The child PATH therefore leads with a controlled directory linking the caller-resolved npm and the running node, then the fallbacks.
 export function toolchainPath(callerPath = process.env.PATH ?? '', nodePath = process.execPath, fallbackDirectories = systemDirectories): string {
-  const bin = controlledBin(findOnPath('npm', callerPath), nodePath);
+  const npm = findOnPath('npm', callerPath);
+  const bin = controlledBin(npm && resolve(npm), resolve(nodePath));
   return [...new Set([bin, dirname(nodePath), ...fallbackDirectories])].join(delimiter);
 }
 
