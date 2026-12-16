@@ -4,6 +4,7 @@ import { mkdir, readFile, readdir, stat, symlink, writeFile } from 'node:fs/prom
 import { join } from 'node:path';
 import { request } from 'node:https';
 import { createServer, type Socket } from 'node:net';
+import { credentialRace } from './credential-race.ts';
 
 // Synthetic wire expectations from the pinned vendor User API contract.
 const operations: [string, string, string, Record<string, unknown>][] = [
@@ -348,24 +349,19 @@ export async function usersJourney({ task, temporary, env, run, executable, vend
     await failure('AUTH_REQUIRED', 'user session get');
     vendors.tokens.set('alpha', token);
     if (task === 'B5.01') {
-      const library = join(directory, 'credential-race.so');
-      const source = join(import.meta.dirname, '../tests/fixtures/credential-race.c');
-      const built = await run('cc', ['-shared', '-fPIC', '-o', library, source, '-ldl'], { env });
-      assert.equal(built.code, 0, built.stderr);
-      const socket = join(directory, 'race.sock');
+      await using race = await credentialRace(directory, run, env);
       const state = join(directory, 'race-state');
       const stored = join(state, 'technitium-axi', 'credentials.json');
       const storedProfile = { ...profile, token: { stored: true }, writes: { allowWrites: true, operations: grants } };
       await writeFile(config, JSON.stringify({ version: 1, profiles: { alpha: storedProfile, beta: storedProfile } }));
       vendors.tokens.set('alpha', issued);
       const runOn = (name: string, command: string, boundary: string) => execute(command, command === 'auth login' ? login : {}, {
-        XDG_STATE_HOME: state, TECHNITIUM_AXI_PROFILE: name, LD_PRELOAD: library,
-        CREDENTIAL_RACE_SOCKET: socket, CREDENTIAL_RACE_BOUNDARY: boundary,
+        XDG_STATE_HOME: state, TECHNITIUM_AXI_PROFILE: name, ...race.environment(boundary),
       });
       const overlap = async (firstName: string, secondName: string, secondCommand: string) => {
         await using server = createServer();
         const paused = new Promise<Socket>(resolve => server.once('connection', resolve));
-        await new Promise<void>((resolve, reject) => server.once('error', reject).listen(socket, resolve));
+        await new Promise<void>((resolve, reject) => server.once('error', reject).listen(race.socket, resolve));
         const first = runOn(firstName, 'auth login', 'rename');
         const gate = await Promise.race([paused, first.then(() => assert.fail('Login did not pause before replacing credentials'))]);
         const release = () => gate.end();
@@ -379,9 +375,9 @@ export async function usersJourney({ task, temporary, env, run, executable, vend
       };
       const storedTokens = async () => Object.fromEntries(Object.entries(JSON.parse(await readFile(stored, 'utf8')))
         .map(([name, entry]) => [name, (entry as { token: string }).token]));
-      await overlap('alpha', 'beta', 'auth login');
+      await race.explain(overlap('alpha', 'beta', 'auth login'));
       const afterLogins = await storedTokens();
-      const [, logout] = await overlap('beta', 'alpha', 'auth logout');
+      const [, logout] = await race.explain(overlap('beta', 'alpha', 'auth logout'));
       assert.equal(logout.localRemoved, true);
       assert.deepEqual({ afterLogins, afterLogout: await storedTokens() }, {
         afterLogins: { alpha: issued, beta: issued }, afterLogout: { beta: issued },

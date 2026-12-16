@@ -18,6 +18,8 @@ The B6.01 closure journey replays its outcome journeys at most four at a time in
 `npm run check:generated` builds `dist` itself before comparing the generated files, so it does not depend on an earlier build.
 A standalone `npm run check:journey` uses its own namespace when launched outside an existing loopback-only namespace.
 The namespace enables only loopback and contains the CLI, server, adapter and subprocesses.
+The B5.01 credential race uses a Unix socket in its own private `/tmp/axi-race-*` directory, because a socket path under a deep `TMPDIR` can exceed the 107-byte limit.
+The directory is removed when the race ends, and the journey error names the reason if the race library cannot use its socket.
 B1.02 verifies kernel egress denial by requiring a subprocess connection to `192.0.2.1:443` to fail with `ENETUNREACH`.
 Follow the [README setup](../README.md#development) before running the offline checks.
 
