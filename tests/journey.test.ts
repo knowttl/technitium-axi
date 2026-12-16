@@ -3,10 +3,11 @@ import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { mkdtemp, readdir, rm, watch } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { delimiter, dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { fakeVendors } from '../scripts/vendor-fixture.ts';
+import { callerToolchainPath } from '../scripts/toolchain.ts';
 
 test('HTTPS fixture remains valid across a backward clock adjustment (issue #57)', async () => {
   const temporary = await mkdtemp(join(tmpdir(), 'technitium-certificate-'));
@@ -32,7 +33,7 @@ const cancellationTest = 'cancellation removes active journey roots and exits';
 
 test('journey runner tests pass in a loopback-only network namespace', { skip: isolated }, t => {
   const env = { ...process.env };
-  env.PATH = [dirname(process.execPath), env.PATH].filter(Boolean).join(delimiter);
+  env.PATH = callerToolchainPath(env.PATH);
   delete env.NODE_TEST_CONTEXT;
   const result = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/netns.ts', import.meta.url)),
     'node', '--test', '--test-reporter=tap', fileURLToPath(import.meta.url)], { encoding: 'utf8', env });

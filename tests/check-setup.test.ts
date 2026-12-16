@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { access, cp, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { callerToolchainPath } from '../scripts/toolchain.ts';
 
 const execute = promisify(execFile);
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -23,7 +24,7 @@ test('the start of test:full installs the pinned tools into a clean checkout', a
     });
     await execute('sh', ['-c', setup], {
       cwd: clean,
-      env: { ...process.env, PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ''}` }
+      env: { ...process.env, PATH: callerToolchainPath() }
     });
     await access(join(clean, 'node_modules', '.bin', 'tsc'));
   } finally { await rm(clean, { recursive: true, force: true }); }

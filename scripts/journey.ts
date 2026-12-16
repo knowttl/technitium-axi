@@ -15,6 +15,7 @@ import { readJourney, readTasks, monitorTasks } from './read-journey.ts';
 import { writeJourney, writeTasks } from './write-journey.ts';
 import { closureJourney } from './closure-journey.ts';
 import { innerConcurrency, limiter } from './limit.ts';
+import { toolchainPath } from './toolchain.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const args = process.argv.slice(2);
@@ -284,7 +285,7 @@ let audit;
 try {
   const home = join(temporary, 'home');
   await mkdir(home, { mode: 0o700 });
-  const env = { PATH: `${dirname(process.execPath)}:/usr/local/bin:/usr/bin:/bin:/usr/sbin`,
+  const env = { PATH: toolchainPath(),
     HOME: home, XDG_CONFIG_HOME: join(home, 'config'), XDG_STATE_HOME: join(home, 'state'),
     APPDATA: join(home, 'config'), LOCALAPPDATA: join(home, 'state'),
     TMPDIR: temporary, NODE_COMPILE_CACHE: join(temporary, 'compile-cache'),
