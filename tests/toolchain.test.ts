@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { toolchainPath } from '../scripts/toolchain.ts';
@@ -44,4 +45,28 @@ test('the running node directory stays first and fallbacks stay last', async () 
 
 test('a caller PATH without npm leaves only node and fallback directories', () => {
   assert.deepEqual(toolchainPath('', '/opt/node/bin/node', ['/usr/bin']).split(delimiter), ['/opt/node/bin', '/usr/bin']);
+});
+
+test('caller npm wins over an older npm in the node directory', async () => {
+  const temporary = await mkdtemp(join(tmpdir(), 'technitium-toolchain-'));
+  try {
+    const nodeDirectory = await directoryWith(temporary, 'node', { node: 'echo node', npm: 'echo 9.2.0' });
+    const npmDirectory = await directoryWith(temporary, 'npm', { npm: 'echo 11.9.0' });
+    const path = toolchainPath([npmDirectory, nodeDirectory].join(delimiter), join(nodeDirectory, 'node'), []);
+    const { stdout } = await execute('/bin/sh', ['-c', 'npm'], { env: { PATH: path } });
+    assert.equal(stdout.trim(), '11.9.0');
+  } finally { await rm(temporary, { recursive: true, force: true }); }
+});
+
+test('no script or test prepends the node directory to PATH outside the toolchain helper', async () => {
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const offenders: string[] = [];
+  for (const directory of ['scripts', 'tests']) {
+    for (const entry of await readdir(join(root, directory), { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith('.ts') || ['toolchain.ts', 'toolchain.test.ts'].includes(entry.name)) continue;
+      const source = await readFile(join(root, directory, entry.name), 'utf8');
+      if (/dirname\(process\.execPath\)/.test(source)) offenders.push(`${directory}/${entry.name}`);
+    }
+  }
+  assert.deepEqual(offenders, []);
 });
