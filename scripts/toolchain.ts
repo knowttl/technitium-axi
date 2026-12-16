@@ -1,4 +1,4 @@
-import { accessSync, chmodSync, constants, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { accessSync, chmodSync, constants, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 
@@ -17,27 +17,52 @@ export function findOnPath(name: string, searchPath: string): string | undefined
   return undefined;
 }
 
-const controlledDirectories = new Map<string, string>();
+const controlledRoots = new Map<string, { bin: string; root: string }>();
 
-function removeControlledDirectories(): void {
-  for (const directory of controlledDirectories.values()) rmSync(directory, { recursive: true, force: true });
+function removeControlledRoots(): void {
+  for (const { root } of controlledRoots.values()) rmSync(root, { recursive: true, force: true });
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+// The npm wrapper drops its own directory from PATH before exec, so an npm shim that forwards PATH cannot re-enter the wrapper, and it restores the pinned node through a directory that holds only node.
+function npmWrapperScript(npm: string, bin: string, nodeBin: string): string {
+  return [
+    '#!/bin/sh',
+    'set -f',
+    'rest=',
+    'IFS=:',
+    `for entry in $PATH; do [ "$entry" = ${shellQuote(bin)} ] || rest="\${rest:+$rest:}$entry"; done`,
+    'unset IFS',
+    `PATH=${shellQuote(nodeBin)}\${rest:+:$rest}`,
+    'export PATH',
+    `exec ${shellQuote(npm)} "$@"`,
+    '',
+  ].join('\n');
 }
 
 // A directory holding only the selected node and npm, so no other executable in their original directories can shadow either one.
 function controlledBin(npm: string | undefined, nodePath: string): string {
   const key = `${npm ?? ''}\0${nodePath}`;
-  const existing = controlledDirectories.get(key);
-  if (existing) return existing;
-  if (controlledDirectories.size === 0) process.once('exit', removeControlledDirectories);
-  const directory = mkdtempSync(join(tmpdir(), 'technitium-toolchain-bin-'));
-  symlinkSync(nodePath, join(directory, 'node'));
+  const existing = controlledRoots.get(key);
+  if (existing) return existing.bin;
+  if (controlledRoots.size === 0) process.once('exit', removeControlledRoots);
+  const root = mkdtempSync(join(tmpdir(), 'technitium-toolchain-bin-'));
+  const bin = join(root, 'bin');
+  mkdirSync(bin);
+  symlinkSync(nodePath, join(bin, 'node'));
   if (npm) {
-    const wrapper = join(directory, 'npm');
-    writeFileSync(wrapper, `#!/bin/sh\nexec '${npm.replaceAll("'", "'\\''")}' "$@"\n`);
+    const nodeBin = join(root, 'node');
+    mkdirSync(nodeBin);
+    symlinkSync(nodePath, join(nodeBin, 'node'));
+    const wrapper = join(bin, 'npm');
+    writeFileSync(wrapper, npmWrapperScript(npm, bin, nodeBin));
     chmodSync(wrapper, 0o755);
   }
-  controlledDirectories.set(key, directory);
-  return directory;
+  controlledRoots.set(key, { bin, root });
+  return bin;
 }
 
 // Node and npm can live in different directories (a Nix node beside a separate npm), and either directory can hold an older copy of the other tool.
