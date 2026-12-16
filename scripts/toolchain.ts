@@ -16,8 +16,13 @@ export function findOnPath(name: string, searchPath: string): string | undefined
   return undefined;
 }
 
-// Node and npm can live in different directories (a Nix node beside a separate npm), so the child PATH carries the caller's npm directory instead of assuming the node directory has one.
+// Node and npm can live in different directories (a Nix node beside a separate npm), and the node directory can hold an older npm.
+// The npm the caller resolves therefore comes first, then the running node's directory, then the fallbacks.
 export function toolchainPath(callerPath = process.env.PATH ?? '', nodePath = process.execPath, fallbackDirectories = systemDirectories): string {
   const npm = findOnPath('npm', callerPath);
-  return [...new Set([dirname(nodePath), ...(npm ? [dirname(npm)] : []), ...fallbackDirectories])].join(delimiter);
+  return [...new Set([...(npm ? [dirname(npm)] : []), dirname(nodePath), ...fallbackDirectories])].join(delimiter);
+}
+
+export function callerToolchainPath(callerPath = process.env.PATH ?? ''): string {
+  return toolchainPath(callerPath, process.execPath, callerPath.split(delimiter).filter(Boolean));
 }

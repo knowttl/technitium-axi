@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
-import { toolchainPath } from '../scripts/toolchain.ts';
+import { callerToolchainPath, toolchainPath } from '../scripts/toolchain.ts';
 
 const execute = promisify(execFile);
 
@@ -33,18 +33,22 @@ test('npm resolves from the caller PATH when it is not beside node', async () =>
   } finally { await rm(temporary, { recursive: true, force: true }); }
 });
 
-test('the running node directory stays first and fallbacks stay last', async () => {
+test('the caller npm directory leads, then the running node and the fallbacks', async () => {
   const temporary = await mkdtemp(join(tmpdir(), 'technitium-toolchain-'));
   try {
     const nodeDirectory = await directoryWith(temporary, 'node', { node: 'echo node', npm: 'echo beside-node' });
     const npmDirectory = await directoryWith(temporary, 'npm', { npm: 'echo elsewhere' });
     const path = toolchainPath(npmDirectory, join(nodeDirectory, 'node'), ['/usr/bin']);
-    assert.deepEqual(path.split(delimiter), [nodeDirectory, npmDirectory, '/usr/bin']);
+    assert.deepEqual(path.split(delimiter), [npmDirectory, nodeDirectory, '/usr/bin']);
   } finally { await rm(temporary, { recursive: true, force: true }); }
 });
 
 test('a caller PATH without npm leaves only node and fallback directories', () => {
   assert.deepEqual(toolchainPath('', '/opt/node/bin/node', ['/usr/bin']).split(delimiter), ['/opt/node/bin', '/usr/bin']);
+});
+
+test('the caller PATH is kept after the toolchain directories', () => {
+  assert.deepEqual(callerToolchainPath('/opt/tools:/usr/bin').split(delimiter), [dirname(process.execPath), '/opt/tools', '/usr/bin']);
 });
 
 test('caller npm wins over an older npm in the node directory', async () => {
