@@ -33,22 +33,26 @@ test('npm resolves from the caller PATH when it is not beside node', async () =>
   } finally { await rm(temporary, { recursive: true, force: true }); }
 });
 
-test('the caller npm directory leads, then the running node and the fallbacks', async () => {
+test('a controlled directory leads, then the running node directory and the fallbacks', async () => {
   const temporary = await mkdtemp(join(tmpdir(), 'technitium-toolchain-'));
   try {
     const nodeDirectory = await directoryWith(temporary, 'node', { node: 'echo node', npm: 'echo beside-node' });
     const npmDirectory = await directoryWith(temporary, 'npm', { npm: 'echo elsewhere' });
     const path = toolchainPath(npmDirectory, join(nodeDirectory, 'node'), ['/usr/bin']);
-    assert.deepEqual(path.split(delimiter), [npmDirectory, nodeDirectory, '/usr/bin']);
+    const [controlled, ...rest] = path.split(delimiter);
+    assert.deepEqual(rest, [nodeDirectory, '/usr/bin']);
+    assert.deepEqual((await readdir(controlled)).sort(), ['node', 'npm']);
   } finally { await rm(temporary, { recursive: true, force: true }); }
 });
 
-test('a caller PATH without npm leaves only node and fallback directories', () => {
-  assert.deepEqual(toolchainPath('', '/opt/node/bin/node', ['/usr/bin']).split(delimiter), ['/opt/node/bin', '/usr/bin']);
+test('a caller PATH without npm links only node in the controlled directory', async () => {
+  const [controlled, ...rest] = toolchainPath('', process.execPath, ['/usr/bin']).split(delimiter);
+  assert.deepEqual(rest, [dirname(process.execPath), '/usr/bin']);
+  assert.deepEqual(await readdir(controlled), ['node']);
 });
 
 test('the caller PATH is kept after the toolchain directories', () => {
-  assert.deepEqual(callerToolchainPath('/opt/tools:/usr/bin').split(delimiter), [dirname(process.execPath), '/opt/tools', '/usr/bin']);
+  assert.deepEqual(callerToolchainPath('/opt/tools:/usr/bin').split(delimiter).slice(1), [dirname(process.execPath), '/opt/tools', '/usr/bin']);
 });
 
 test('caller npm wins over an older npm in the node directory', async () => {
