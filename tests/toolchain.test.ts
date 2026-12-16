@@ -113,7 +113,7 @@ test('a PATH-forwarding npm shim on the caller PATH does not re-enter the contro
   try {
     const pinnedDirectory = await directoryWith(temporary, 'pinned', { node: 'echo 24.14.0' });
     const shimDirectory = await directoryWith(temporary, 'shim', {
-      npm: 'self=$(cd "$(dirname "$0")" && pwd)\nrest=\nIFS=:\nfor entry in $PATH; do [ "$entry" = "$self" ] || rest="${rest:+$rest:}$entry"; done\nunset IFS\nPATH=$rest\nexec npm "$@"',
+      npm: 'self=$(cd "${0%/*}" && pwd)\nrest=\nIFS=:\nfor entry in $PATH; do [ "$entry" = "$self" ] || rest="${rest:+$rest:}$entry"; done\nunset IFS\nPATH=$rest\nexec npm "$@"',
     });
     const npmDirectory = await directoryWith(temporary, 'npm', { node: 'echo 18.0.0', npm: 'echo "11.9.0 on $(node)"' });
     const callerPath = [shimDirectory, pinnedDirectory, npmDirectory].join(delimiter);
