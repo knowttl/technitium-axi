@@ -18,5 +18,6 @@ export function findOnPath(name: string, searchPath: string): string | undefined
 
 // Node and npm can live in different directories (a Nix node beside a separate npm), so the child PATH carries the caller's npm directory instead of assuming the node directory has one.
 export function toolchainPath(callerPath = process.env.PATH ?? '', nodePath = process.execPath, fallbackDirectories = systemDirectories): string {
-  return [...new Set([dirname(nodePath), ...fallbackDirectories])].join(delimiter);
+  const npm = findOnPath('npm', callerPath);
+  return [...new Set([dirname(nodePath), ...(npm ? [dirname(npm)] : []), ...fallbackDirectories])].join(delimiter);
 }
