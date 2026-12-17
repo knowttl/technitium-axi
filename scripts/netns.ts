@@ -58,6 +58,7 @@ const dockerCreate = (image: string, npmCache: string) => {
   const mounts = new Set([root, process.cwd(), npmCache].filter(path => isAbsolute(path) && existsSync(path)));
   const environment = {
     HOME: '/tmp', npm_config_cache: npmCache,
+    ...(process.env.npm_execpath ? { npm_execpath: '/usr/local/lib/node_modules/npm/bin/npm-cli.js' } : {}),
     ...Object.fromEntries(['HTTP_PROXY', 'HTTPS_PROXY', 'FTP_PROXY', 'ALL_PROXY', 'NO_PROXY']
       .flatMap(name => [[name, ''], [name.toLowerCase(), '']])),
   };

@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmod, cp, lstat, mkdtemp, mkdir, readdir, readFile, readlink, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { homedir, loadavg, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Ajv } from 'ajv';
 import { decode } from '@toon-format/toon';
@@ -15,7 +15,6 @@ import { readJourney, readTasks, monitorTasks } from './read-journey.ts';
 import { writeJourney, writeTasks } from './write-journey.ts';
 import { closureJourney } from './closure-journey.ts';
 import { innerConcurrency, limiter } from './limit.ts';
-import { toolchainPath } from './toolchain.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const args = process.argv.slice(2);
@@ -270,6 +269,8 @@ async function installTo(entry: string, filename: string, bytes: Buffer, pins: R
   return prefix;
 }
 
+const selectedNpm = process.env.npm_execpath;
+assert.ok(selectedNpm, 'Start journeys through npm, for example: npm run check:journey -- --task B1.01 --paths native --offline');
 const interfaces = (await readFile('/proc/net/dev', 'utf8')).split('\n').slice(2).filter(line => line.includes(':')).map(line => line.split(':')[0]!.trim());
 assert.deepEqual(interfaces, ['lo'], 'Run journeys in a loopback-only network namespace through npm run check:journey');
 const temporary = await mkdtemp(join(tmpdir(), 'technitium-journey-'));
@@ -285,7 +286,11 @@ let audit;
 try {
   const home = join(temporary, 'home');
   await mkdir(home, { mode: 0o700 });
-  const env = { PATH: toolchainPath(),
+  const bin = join(temporary, 'bin');
+  await mkdir(bin);
+  await symlink(process.execPath, join(bin, 'node'));
+  await symlink(selectedNpm, join(bin, 'npm'));
+  const env = { PATH: [bin, '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin'].join(delimiter),
     HOME: home, XDG_CONFIG_HOME: join(home, 'config'), XDG_STATE_HOME: join(home, 'state'),
     APPDATA: join(home, 'config'), LOCALAPPDATA: join(home, 'state'),
     TMPDIR: temporary, NODE_COMPILE_CACHE: join(temporary, 'compile-cache'),
