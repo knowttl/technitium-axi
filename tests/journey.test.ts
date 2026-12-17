@@ -115,9 +115,13 @@ test(cancellationTest, { timeout: 30000, skip: namespaced }, async () => {
   const run = start(['--task', 'B1.02', '--paths', 'native', '--offline'],
     { ...process.env, TMPDIR: temporary });
   try {
-    for await (const event of events) {
-      if (event.filename?.startsWith('technitium-journey-')) break;
-    }
+    const rootCreated = async () => {
+      for await (const event of events) {
+        if (event.filename?.startsWith('technitium-journey-')) return;
+      }
+    };
+    const exited = await Promise.race([rootCreated(), run.finished]);
+    assert.ok(!exited, `journey exited before creating its temporary root:\n${exited?.stderr}`);
     run.child.kill('SIGTERM');
     const result = await run.finished;
     assert.notEqual(result.code, 0);
