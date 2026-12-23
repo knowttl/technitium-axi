@@ -362,6 +362,7 @@ export async function clusterJourney({ task, env, run, executable, vendors, conf
           ['', '', false], ['.', '', false], ['.cluster.example.test', '', false],
           ['DNS-S.Cluster.Example.Test.', 'Dns-S.', true], ['dns-scluster.example.test', 'dns-s', false],
           ['cluster.example.test', 'cluster.example.test', true], ['cluster.example.test', '', false],
+          ['   ', '   ', false], ['\t', '\t', false], ['  .cluster.example.test', '  ', false],
         ];
         for (const [joined, left, proven] of domainCases) {
           const { reconcile } = await lostAudit({ S: [joined, left] });

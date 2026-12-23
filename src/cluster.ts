@@ -82,7 +82,8 @@ function domainAfterLeaving(serverDomain: unknown, clusterDomain: string | undef
   if (typeof serverDomain !== 'string') return undefined;
   const server = normalizeDomain(serverDomain)!;
   const cluster = normalizeDomain(clusterDomain);
-  return (cluster && server.endsWith(`.${cluster}`) ? server.slice(0, -cluster.length - 1) : server) || undefined;
+  const remainder = cluster && server.endsWith(`.${cluster}`) ? server.slice(0, -cluster.length - 1) : server;
+  return /^\S+$/.test(remainder) ? remainder : undefined;
 }
 
 function normalizeIp(address: string): string {
