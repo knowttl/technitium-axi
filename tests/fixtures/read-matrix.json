@@ -1198,7 +1198,8 @@
                 "ttl": 0,
                 "rData": {
                   "protocol": "Tls",
-                  "forwarder": "192.0.2.53"
+                  "forwarder": "192.0.2.53",
+                  "proxyPassword": "[REDACTED]"
                 }
               }
             ]

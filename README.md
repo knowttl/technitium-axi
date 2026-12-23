@@ -338,7 +338,7 @@ After dispatch they are reported as consumed, or consumed-or-uncertain on an unk
   The rest of the answer stays.
 - `"showSecrets": true` in the profile, or `TECHNITIUM_AXI_SHOW_SECRETS=true` for an environment profile, shows those values.
   The switch is never a command line flag, so an agent cannot turn it on in a call.
-- The selected token and stored sessions are never shown, whatever the switch says.
+- The selected token, stored sessions and any `token` or `privateKey` field are never shown, whatever the switch says.
 - New tokens and two-factor secrets are delivered only to `--result-file`, and any read can save its exact response there, as before.
   `zone export` ordinary output stays metadata only.
 - Config and CA files must be owned by the current user and not writable by group or others.

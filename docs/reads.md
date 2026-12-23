@@ -22,7 +22,8 @@ Unknown vendor fields are tolerated and omitted from ordinary output.
 For `zone dnssec properties get`, `zone record get` and `cache list`, omitted non-sensitive fields also set `output.complete` to `false` and appear in `output.omittedFields`, grouped by response path with array indexes represented as `[]`.
 This reporting applies even with `--full`; use a protected result file for exact response bytes.
 Required envelope and collection fields and the types of projected fields are validated before output.
-Known passwords, TSIG shared secrets and token values are excluded from generic projections.
+`settings get` and `zone record get` show passwords and secrets the server returns, such as TSIG `sharedSecret` and proxy passwords, as `[REDACTED]` with a `secrets` notice, unless `showSecrets` is on as described in the [README](../README.md#safety).
+Every other read leaves such fields out of ordinary output, and `token` and `privateKey` fields are never shown, whatever the switch says.
 Session output preserves the existing typed identity and permission projection.
 Opaque app configuration produces only metadata, even when its keys do not look like secrets.
 App configuration accepts string or null values; exact values remain available only in protected results.
@@ -56,7 +57,7 @@ Transport, malformed JSON, missing required fields, invalid credentials, second-
 Vendor error messages have control characters removed and are limited to 300 characters; stack traces are not echoed.
 Permission rows require all three boolean grants (`canView`, `canModify`, `canDelete`); a missing grant is an invalid response.
 Record projections preserve TXT text and FWD routing metadata, including the string transport protocol used by FWD and the numeric protocol used by DNSKEY.
-Proxy passwords remain available only in the protected result file.
+Proxy passwords show as `[REDACTED]` unless `showSecrets` is on, and the protected result file always holds the exact value.
 
 See [Offline package journeys](offline-checks.md) for read acceptance tasks and fixture setup.
 

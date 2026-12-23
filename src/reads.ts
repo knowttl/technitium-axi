@@ -13,7 +13,7 @@ const sensitive = /password|secret|^token$|^privateKey$|^stackTrace$|^innerError
 const vendorSecret = /password|secret/i;
 // Confidential reads whose documented objects can carry vendor secrets such as TSIG keys and proxy passwords.
 export const secretReads = new Set(['OP-050', 'OP-079']);
-type Secrets = { show: boolean; hidden: number };
+type Secrets = { show: boolean };
 const outputRowLimit = (full: boolean) => full ? 10000 : 100;
 
 export function readInputs(contract: ReadContract, options: Record<string, string>, full: boolean) {
@@ -82,7 +82,6 @@ function project(value: unknown, shape: Shape, nullable = false, path = 'respons
     .map(([key, field]) => [key, project(value[key], field, key === 'proxy', `${path}.${key}`, omitted, secrets)]));
   if (secrets) for (const [key, item] of Object.entries(value)) {
     if (!vendorSecret.test(key) || typeof item !== 'string' || item === '') continue;
-    if (!secrets.show) secrets.hidden++;
     projected[key] = secrets.show ? item : '[REDACTED]';
   }
   return projected;
@@ -247,7 +246,7 @@ export async function readOperation(profile: Profile, command: string, token: st
   }
   // DNSSEC properties and record-bearing reads must disclose omitted fields before claiming completeness.
   const omitted: Record<string, Set<string>> | undefined = ['OP-038', 'OP-050', 'OP-053'].includes(contract.id) ? {} : undefined;
-  const secrets = secretReads.has(contract.id) ? { show: showSecrets, hidden: 0 } : undefined;
+  const secrets = secretReads.has(contract.id) ? { show: showSecrets } : undefined;
   let projected = project(payload, contract.response, false, 'response', omitted, secrets) as Record<string, unknown>;
   const omittedFields = Object.fromEntries(Object.entries(omitted ?? {}).map(([path, keys]) => [path, [...keys].sort()]));
   if (Object.keys(omittedFields).length) complete = false;
@@ -288,5 +287,5 @@ export async function readOperation(profile: Profile, command: string, token: st
       ...(Object.keys(omittedFields).length ? { omittedFields } : {}),
       ...(stoppedBy ? { stoppedBy } : {}),
       ...(continuation === undefined ? {} : { nextPage: continuation }) },
-    ...(secrets?.hidden ? { secrets: { hidden: true, help: secretHint } } : {}) } };
+    ...(secrets && !secrets.show && JSON.stringify(projected).includes('"[REDACTED]"') ? { secrets: { hidden: true, help: secretHint } } : {}) } };
 }
