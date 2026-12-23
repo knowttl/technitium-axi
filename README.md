@@ -348,6 +348,7 @@ Relative `caFile` paths resolve beside the config file that declares them; envir
 - Defaults are 10 pages, 12 requests, 30 seconds overall and 16 MiB of response bytes.
   `--max-pages`, `--max-requests`, `--max-elapsed-ms` and `--max-bytes` can lower those caps or raise them within the limits reported by input errors.
 - Usage and input errors print an `error` block with a `code`, a `message` and a `help` hint, and exit with code 2.
+- Server, transport, permission and outcome failures, such as `TRANSPORT_FAILED`, `WRITE_DENIED` and `OUTCOME_UNKNOWN`, print the same block and exit with code 1.
 
 ## Limitations
 
