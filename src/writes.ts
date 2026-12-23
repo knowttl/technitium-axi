@@ -7,7 +7,7 @@ import { lockCredentialStore, readOnly } from './credentials.js';
 import type { Profile } from './credentials.js';
 import { ToolError } from './errors.js';
 import { PrivateFiles } from './private-file.js';
-import { checkStatus, Redactor, vendorMessage, vendorRead, vendorRequest } from './vendor.js';
+import { accessDenied, checkStatus, Redactor, vendorMessage, vendorRead, vendorRequest } from './vendor.js';
 import { recordFamilies, recordTypeNames } from './write-contracts.js';
 import type { WriteContract } from './write-contracts.js';
 import { settingsFields, dhcpFields, identityFields, validateIdentity, validateConfiguration, configurationForm, settingValue, dhcpValue, validateDhcp, validateDhcpSetField, validateDhcpNetwork } from './configuration.js';
@@ -452,8 +452,12 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
   if (cluster && profile.tokenKind === 'single-use') throw new ToolError('TOKEN_KIND', 'Cluster verification requires multiple authenticated requests', 'Select an API or session profile', 1);
   const clusterRead = !cluster ? undefined : options.reconcile && options.confirm
     ? await journalEntry(journalPath(options.confirm)).then(entry => ({ topology: entry.clusterBefore as ClusterState, serverDomain: entry.beforeServerDomain as string | undefined }))
-    : await clusterState(profile, token, parameters.node);
+    : await clusterState(profile, token, parameters.node).catch((error: unknown) => {
+      if (error instanceof ToolError && error.code === 'PERMISSION_DENIED') return { topology: undefined, serverDomain: undefined };
+      throw error;
+    });
   const clusterBefore = clusterRead?.topology;
+  const topologyUnknown = cluster && !clusterBefore ? { topology: 'unknown', warning: 'The caller may not read the cluster state, so the preview cannot name affected members and the result is not verified' } : undefined;
   const beforeServerDomain = clusterRead?.serverDomain;
   if (contract.id === 'OP-126' && clusterBefore && Number(parameters.configRefreshIntervalSeconds ?? clusterBefore.configRefreshIntervalSeconds) <= Number(parameters.heartbeatRefreshIntervalSeconds ?? clusterBefore.heartbeatRefreshIntervalSeconds)) usage('Config refresh interval must exceed heartbeat refresh interval');
   const acquisition = contract.id === 'OP-002' || contract.id === 'OP-003' && parameters.pass !== undefined;
@@ -466,7 +470,7 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
     if (profile.tokenKind === 'single-use') throw new ToolError('TOKEN_KIND', 'SSO preflight needs multiple requests', 'Use an API or session profile', 1);
     const session = await identityResponse(profile, '/api/user/session/get', 'includeInfo=true', token);
     if (typeof session.token === 'string') redactor.add(session.token);
-    if (!object(session.info) || !object(session.info.permissions) || !object(session.info.permissions.Administration) || session.info.permissions.Administration.canModify !== true || typeof session.username !== 'string') throw new ToolError('PERMISSION_DENIED', 'The actual caller requires Administration Modify', 'Use a caller with Administration Modify on the selected secondary', 1);
+    if (typeof session.username !== 'string') throw new ToolError('UPSTREAM_INVALID', 'The session response has no username', 'Check the selected server API version', 1);
     const cluster = session.info;
     const nodes = object(cluster) && Array.isArray(cluster.clusterNodes) ? cluster.clusterNodes.filter(object) : [];
     const secondary = nodes.find(node => node.state === 'Self' && node.type === 'Secondary');
@@ -520,14 +524,14 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
   const intentId = !options.execute && !options.reconcile ? randomUUID() : options.confirm?.split('.')[0];
   const digest = `${intentId}.${createHmac('sha256', token).update(canonical({ intentId, origin: profile.origin, identity, username: profile.username ?? null,
     tokenKind: profile.tokenKind, caFile: profile.caFile ?? null, tlsServerName: profile.tlsServerName ?? null,
-    capability, parameters, route: route ?? null, ...(clusterBefore ? { clusterBefore } : {}), baseline: baselineInput ?? null, encoding: input.encoding ?? 'form', upload: upload ? { sha256: hash(upload), format: input.upload?.format ?? 'multipart' } : null })).digest('hex')}`;
+    capability, parameters, route: route ?? null, ...(clusterBefore ? { clusterBefore } : {}), ...(topologyUnknown ? { clusterTopology: 'unknown' } : {}), baseline: baselineInput ?? null, encoding: input.encoding ?? 'form', upload: upload ? { sha256: hash(upload), format: input.upload?.format ?? 'multipart' } : null })).digest('hex')}`;
   const permitted = !mutating || (!readOnly() && profile.writes?.allowWrites === true && profile.writes.operations.includes(capability));
   if (!options.execute && !options.reconcile) return { bytes: Buffer.alloc(0), projection: { preview: { digest, operation: capability,
     origin: profile.origin, identity, node: parameters.node ?? null, target: parameters.secondaryNodeId ?? parameters.primaryNodeId ?? parameters.clusterDomain ?? parameters.zone ?? parameters.zones ?? parameters.domain ?? parameters.group ?? parameters.user ?? parameters.partialToken ?? parameters.section ?? parameters.log ?? parameters.name ?? null,
     permitted, upload: upload ? { bytes: upload.length, sha256: hash(upload) } : null,
     ...(route ? { route } : {}),
     routing: routing(contract.id),
-    ...(clusterBefore ? { cluster: clusterPreview(contract.id, parameters, clusterBefore) } : {}),
+    ...(clusterBefore ? { cluster: clusterPreview(contract.id, parameters, clusterBefore) } : topologyUnknown ? { cluster: topologyUnknown } : {}),
     replaces: input.baseline ? baselineFields : [],
     ...(sideEffects.length ? { sideEffects } : {}),
     ...(contract.baselinePath ? { concurrency: 'A single-writer window is required between the final read and write; the vendor has no atomic conditional setter' } : {}) } } };
@@ -675,7 +679,7 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
     if (!unsupported && (response.status !== 200 || response.contentType !== 'application/json')) throw new Error('Response unavailable');
     const value: unknown = unsupported ? undefined : JSON.parse(response.bytes.toString());
     // An explicit status:error is a clean refusal only when the vendor handler cannot have applied part of the change first.
-    const mayApplyPartially = contract.baselinePath !== undefined || clusterBefore !== undefined
+    const mayApplyPartially = contract.baselinePath !== undefined || cluster
       || ['OP-013', 'OP-023', 'OP-060', 'OP-066', 'OP-070', 'OP-071', 'OP-072', 'OP-073', 'OP-074', 'OP-076', 'OP-085', 'OP-104', 'OP-115', 'OP-117', 'OP-142'].includes(contract.id)
       || contract.id === 'OP-029' && parameters.zones !== undefined
       || contract.id === 'OP-116' && parameters.memberOfGroups !== undefined
@@ -683,9 +687,10 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
       || contract.id === 'OP-022' && parameters.catalog !== undefined
       || capability === 'OP-077.import'
       || ['OP-049', 'OP-051'].includes(contract.id) && (parameters.ptr === true || parameters.createPtrZone === true);
-    if (unsupported || mutating && object(value) && value.status === 'error' && !mayApplyPartially) {
+    const denied = mutating && accessDenied(value);
+    if (unsupported || denied || mutating && object(value) && value.status === 'error' && !mayApplyPartially) {
       const reason = unsupported ? 'The server does not provide this operation' : vendorMessage(value as Record<string, unknown>)?.replace(/\.$/, '');
-      refusal = new ToolError(unsupported ? 'UNSUPPORTED_OPERATION' : 'UPSTREAM_ERROR', `Server refused the operation${reason ? `: ${reason}` : ''}; audit ID ${auditId}${profile.tokenKind === 'single-use' ? '; credential consumed' : ''}`,
+      refusal = new ToolError(unsupported ? 'UNSUPPORTED_OPERATION' : denied ? 'PERMISSION_DENIED' : 'UPSTREAM_ERROR', `Server refused the operation${reason ? `: ${reason}` : ''}; audit ID ${auditId}${profile.tokenKind === 'single-use' ? '; credential consumed' : ''}`,
         'The server reported an explicit failure; fix the cause and preview again', 1);
       await files.write(path, JSON.stringify({ auditId, digest, operation: capability, state: 'failed', postconditionHash: expected, resyncSerial, clusterBefore, beforeServerDomain }));
       throw refusal;
@@ -739,7 +744,7 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
     return { bytes: response.bytes, projection: { status: partial ? 'partial' : 'ok', operation: capability,
       ...(partial && object(value.response) ? { deleted: value.response.deleted, failed: value.response.failed } : {}), ...(mutating ? { auditId } : {}),
       ...resolution,
-      ...(clusterBefore ? { cluster: clusterPreview(contract.id, parameters, clusterBefore) } : {}),
+      ...(clusterBefore ? { cluster: clusterPreview(contract.id, parameters, clusterBefore) } : topologyUnknown ? { cluster: topologyUnknown, verified: false } : {}),
       ...(contract.id === 'OP-002' ? { username: value.username, stored: true, info: { permissions: object(value.info) ? value.info.permissions : {} } } : {}),
       ...(contract.id === 'OP-005' ? { revoked: true, localRemoved } : {}),
       ...(profile.tokenKind === 'single-use' ? { credential: 'consumed' } : {}) } };
