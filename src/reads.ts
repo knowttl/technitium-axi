@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { Profile } from './credentials.js';
+import { secretHint, type Profile } from './credentials.js';
 import { ToolError } from './errors.js';
 import { readContracts } from './read-contracts.js';
 import type { ReadContract, Shape } from './read-contracts.js';
@@ -10,6 +10,10 @@ const invalid = (): never => { throw new ToolError('UPSTREAM_INVALID', 'Unexpect
 const usage = (message: string): never => { throw new ToolError('USAGE', message, 'Run the selected command with --help'); };
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 const sensitive = /password|secret|^token$|^privateKey$|^stackTrace$|^innerError/i;
+const vendorSecret = /password|secret/i;
+// Confidential reads whose documented objects can carry vendor secrets such as TSIG keys and proxy passwords.
+export const secretReads = new Set(['OP-050', 'OP-079']);
+type Secrets = { show: boolean; hidden: number };
 const outputRowLimit = (full: boolean) => full ? 10000 : 100;
 
 export function readInputs(contract: ReadContract, options: Record<string, string>, full: boolean) {
@@ -41,7 +45,7 @@ export function readInputs(contract: ReadContract, options: Record<string, strin
 }
 
 // Fields the contract does not list are dropped; `omitted` collects them (indexes folded to []) so the caller can report incompleteness.
-function project(value: unknown, shape: Shape, nullable = false, path = 'response', omitted?: Record<string, Set<string>>): unknown {
+function project(value: unknown, shape: Shape, nullable = false, path = 'response', omitted?: Record<string, Set<string>>, secrets?: Secrets): unknown {
   if (typeof shape === 'string') {
     if (shape === 'unknown') return null;
     if (shape === 'json') return value;
@@ -64,7 +68,7 @@ function project(value: unknown, shape: Shape, nullable = false, path = 'respons
         const identity = ['name', 'rowNumber', 'fileName', 'username', 'section', 'scope', 'keyTag'].find(key => Object.hasOwn(itemShape, key));
         if (identity && !Object.hasOwn(item, identity)) return invalid();
       }
-      return project(item, itemShape, false, `${path}[]`, omitted);
+      return project(item, itemShape, false, `${path}[]`, omitted, secrets);
     });
   }
   if (value === null && nullable) return null;
@@ -74,8 +78,14 @@ function project(value: unknown, shape: Shape, nullable = false, path = 'respons
     const dropped = Object.keys(value).filter(key => !Object.hasOwn(shape, key) && !sensitive.test(key));
     if (dropped.length) omitted[path] = new Set([...omitted[path] ?? [], ...dropped]);
   }
-  return Object.fromEntries(Object.entries(shape).filter(([key]) => !sensitive.test(key) && Object.hasOwn(value, key))
-    .map(([key, field]) => [key, project(value[key], field, key === 'proxy', `${path}.${key}`, omitted)]));
+  const projected = Object.fromEntries(Object.entries(shape).filter(([key]) => !sensitive.test(key) && Object.hasOwn(value, key))
+    .map(([key, field]) => [key, project(value[key], field, key === 'proxy', `${path}.${key}`, omitted, secrets)]));
+  if (secrets) for (const [key, item] of Object.entries(value)) {
+    if (!vendorSecret.test(key) || typeof item !== 'string' || item === '') continue;
+    if (!secrets.show) secrets.hidden++;
+    projected[key] = secrets.show ? item : '[REDACTED]';
+  }
+  return projected;
 }
 
 const listKeys: Record<string, string> = {
@@ -87,7 +97,7 @@ const listKeys: Record<string, string> = {
 };
 
 export async function readOperation(profile: Profile, command: string, token: string | undefined,
-  options: Record<string, string>, full: boolean) {
+  options: Record<string, string>, full: boolean, showSecrets = false) {
   const contract = readContracts.find(item => item.command === command)!;
   const { form, headers } = readInputs(contract, options, full);
   const rowLimit = outputRowLimit(full);
@@ -237,7 +247,8 @@ export async function readOperation(profile: Profile, command: string, token: st
   }
   // DNSSEC properties and record-bearing reads must disclose omitted fields before claiming completeness.
   const omitted: Record<string, Set<string>> | undefined = ['OP-038', 'OP-050', 'OP-053'].includes(contract.id) ? {} : undefined;
-  let projected = project(payload, contract.response, false, 'response', omitted) as Record<string, unknown>;
+  const secrets = secretReads.has(contract.id) ? { show: showSecrets, hidden: 0 } : undefined;
+  let projected = project(payload, contract.response, false, 'response', omitted, secrets) as Record<string, unknown>;
   const omittedFields = Object.fromEntries(Object.entries(omitted ?? {}).map(([path, keys]) => [path, [...keys].sort()]));
   if (Object.keys(omittedFields).length) complete = false;
   if (fields && !(rowShape && typeof rowShape === 'object')) {
@@ -276,5 +287,6 @@ export async function readOperation(profile: Profile, command: string, token: st
       ...(Object.keys(truncations).length ? { truncations } : {}),
       ...(Object.keys(omittedFields).length ? { omittedFields } : {}),
       ...(stoppedBy ? { stoppedBy } : {}),
-      ...(continuation === undefined ? {} : { nextPage: continuation }) } } };
+      ...(continuation === undefined ? {} : { nextPage: continuation }) },
+    ...(secrets?.hidden ? { secrets: { hidden: true, help: secretHint } } : {}) } };
 }

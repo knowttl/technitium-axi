@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { isIP } from 'node:net';
 import { toASCII } from 'tr46';
-import { lockCredentialStore, readOnly } from './credentials.js';
+import { lockCredentialStore, writeAllowed } from './credentials.js';
 import type { Profile } from './credentials.js';
 import { ToolError } from './errors.js';
 import { PrivateFiles } from './private-file.js';
@@ -457,7 +457,8 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
       throw error;
     });
   const clusterBefore = clusterRead?.topology;
-  const topologyUnknown = cluster && !clusterBefore ? { topology: 'unknown', warning: 'The caller may not read the cluster state, so the preview cannot name affected members and the result is not verified' } : undefined;
+  const unknownEffects = cluster && !clusterBefore ? (({ affectedNodes: _, ...rest }) => rest)(clusterPreview(contract.id, parameters, { clusterNodes: [] } as unknown as ClusterState)) : undefined;
+  const topologyUnknown = unknownEffects ? { ...unknownEffects, topology: 'unknown', warning: 'The caller may not read the cluster state, so the preview cannot name affected members and the result is not verified' } : undefined;
   const beforeServerDomain = clusterRead?.serverDomain;
   if (contract.id === 'OP-126' && clusterBefore && Number(parameters.configRefreshIntervalSeconds ?? clusterBefore.configRefreshIntervalSeconds) <= Number(parameters.heartbeatRefreshIntervalSeconds ?? clusterBefore.heartbeatRefreshIntervalSeconds)) usage('Config refresh interval must exceed heartbeat refresh interval');
   const acquisition = contract.id === 'OP-002' || contract.id === 'OP-003' && parameters.pass !== undefined;
@@ -525,7 +526,7 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
   const digest = `${intentId}.${createHmac('sha256', token).update(canonical({ intentId, origin: profile.origin, identity, username: profile.username ?? null,
     tokenKind: profile.tokenKind, caFile: profile.caFile ?? null, tlsServerName: profile.tlsServerName ?? null,
     capability, parameters, route: route ?? null, ...(clusterBefore ? { clusterBefore } : {}), ...(topologyUnknown ? { clusterTopology: 'unknown' } : {}), baseline: baselineInput ?? null, encoding: input.encoding ?? 'form', upload: upload ? { sha256: hash(upload), format: input.upload?.format ?? 'multipart' } : null })).digest('hex')}`;
-  const permitted = !mutating || (!readOnly() && profile.writes?.allowWrites === true && profile.writes.operations.includes(capability));
+  const permitted = !mutating || writeAllowed(profile, capability);
   if (!options.execute && !options.reconcile) return { bytes: Buffer.alloc(0), projection: { preview: { digest, operation: capability,
     origin: profile.origin, identity, node: parameters.node ?? null, target: parameters.secondaryNodeId ?? parameters.primaryNodeId ?? parameters.clusterDomain ?? parameters.zone ?? parameters.zones ?? parameters.domain ?? parameters.group ?? parameters.user ?? parameters.partialToken ?? parameters.section ?? parameters.log ?? parameters.name ?? null,
     permitted, upload: upload ? { bytes: upload.length, sha256: hash(upload) } : null,
@@ -535,7 +536,7 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
     replaces: input.baseline ? baselineFields : [],
     ...(sideEffects.length ? { sideEffects } : {}),
     ...(contract.baselinePath ? { concurrency: 'A single-writer window is required between the final read and write; the vendor has no atomic conditional setter' } : {}) } } };
-  if (!permitted) throw new ToolError('WRITE_DENIED', 'Exact write grant is required and read-only mode overrides grants', 'Enable only the selected operation in the selected profile', 1);
+  if (!permitted) throw new ToolError('WRITE_DENIED', `Writes are refused by TECHNITIUM_AXI_READ_ONLY, by writes.allowWrites: false, by a writes.operations list without ${capability}, or in hosted execution without writes.allowWrites: true`, 'Change the selected profile write setting or the read-only override', 1);
   if (!options.confirm) usage('Missing --confirm; preview the operation and pass its digest');
   if (!intentId || !/^[a-f0-9-]{36}$/.test(intentId) || options.confirm !== digest) throw new ToolError('CONFIRMATION_MISMATCH', 'Preview confirmation no longer matches the selected input', 'Preview again and supply its exact digest', 1);
   if ((contract.baselinePath || ['OP-030', 'OP-093'].includes(contract.id)) && profile.tokenKind === 'single-use') throw new ToolError('TOKEN_KIND', 'This action needs multiple authenticated requests', 'Select an API or session profile for this operation', 1);
@@ -676,6 +677,15 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
     const response = await vendorRequest(profile, requestPath, body, acquisition ? undefined : token, headers, { bytes: 16 * 1024 * 1024, elapsedMs: 10000 });
     // A missing endpoint cannot have applied anything, so it is a definitive refusal for every mutation.
     const unsupported = mutating && response.status === 404;
+    // An authentication or authorization refusal arrives before any handler runs, so nothing changed.
+    if (mutating && [401, 403].includes(response.status)) {
+      let reason: string | undefined;
+      try { reason = vendorMessage(JSON.parse(response.bytes.toString()) as Record<string, unknown>)?.replace(/\.$/, ''); } catch { reason = undefined; }
+      refusal = new ToolError(response.status === 401 ? 'AUTH_REQUIRED' : 'PERMISSION_DENIED', `Server refused the operation with HTTP ${response.status}${reason ? `: ${reason}` : ''}; audit ID ${auditId}${profile.tokenKind === 'single-use' ? '; credential consumed' : ''}`,
+        'The server refused this request and nothing changed. Check the selected credential and its server permissions', 1);
+      await files.write(path, JSON.stringify({ auditId, digest, operation: capability, state: 'failed', postconditionHash: expected, resyncSerial, clusterBefore, beforeServerDomain }));
+      throw refusal;
+    }
     if (!unsupported && (response.status !== 200 || response.contentType !== 'application/json')) throw new Error('Response unavailable');
     const value: unknown = unsupported ? undefined : JSON.parse(response.bytes.toString());
     // An explicit status:error is a clean refusal only when the vendor handler cannot have applied part of the change first.
@@ -740,7 +750,7 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
       if (!completed) throw new Error('Transfer completion is not proven');
     }
     const partial = contract.id === 'OP-029' && object(value.response) && object(value.response.failed) && Object.keys(value.response.failed).length > 0;
-    if (mutating) await files.write(path, JSON.stringify({ auditId, digest, operation: capability, state: partial ? 'partial' : 'completed', postconditionHash: expected, resyncSerial, clusterBefore, beforeServerDomain }));
+    if (mutating) await files.write(path, JSON.stringify({ auditId, digest, operation: capability, state: partial ? 'partial' : 'completed', postconditionHash: expected, resyncSerial, clusterBefore, beforeServerDomain, ...(topologyUnknown ? { verified: false } : {}) }));
     return { bytes: response.bytes, projection: { status: partial ? 'partial' : 'ok', operation: capability,
       ...(partial && object(value.response) ? { deleted: value.response.deleted, failed: value.response.failed } : {}), ...(mutating ? { auditId } : {}),
       ...resolution,

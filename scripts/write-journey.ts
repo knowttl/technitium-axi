@@ -207,6 +207,37 @@ export async function writeJourney({ task, temporary, env, run, executable, vend
     await failure('WRITE_DENIED', 'dns-client resolve', importInput, ['--execute', '--confirm', importPreview.preview.digest]);
     const ldap = await success('admin ldap test', { parameters: {} });
     await failure('WRITE_DENIED', 'admin ldap test', { parameters: {} }, ['--execute', '--confirm', ldap.preview.digest]);
+    const configureWrites = async (writes?: Record<string, unknown>) => writeFile(config, JSON.stringify({ version: 1,
+      profiles: { alpha: { ...profile, ...(writes ? { writes } : {}) } } }), { mode: 0o600 });
+    const hosted = { TECHNITIUM_AXI_HOSTED: '1', TECHNITIUM_AXI_READ_ONLY: 'false' };
+    const update = { parameters: { ...add.parameters, newIpAddress: '192.0.2.2' } };
+    for (const [writes, addAllowed, updateAllowed, hostedAllowed] of [
+      [undefined, true, true, false], [{}, true, true, false], [{ allowWrites: true }, true, true, true],
+      [{ operations: ['OP-049'] }, true, false, false], [{ allowWrites: true, operations: ['OP-049'] }, true, false, true],
+      [{ allowWrites: false }, false, false, false], [{ allowWrites: true, operations: [] }, false, false, false],
+    ] as const) {
+      await configureWrites(writes);
+      assert.equal((await success('zone record add', add)).preview.permitted, addAllowed, JSON.stringify(writes));
+      assert.equal((await success('zone record update', update)).preview.permitted, updateAllowed, JSON.stringify(writes));
+      assert.equal((await success('zone record add', add, [], hosted)).preview.permitted, hostedAllowed, `hosted ${JSON.stringify(writes)}`);
+      assert.equal((await success('zone record add', add, [], { TECHNITIUM_AXI_READ_ONLY: 'true' })).preview.permitted, false);
+    }
+    await configureWrites();
+    const hostedPreview = await success('zone record add', add, [], hosted);
+    const tracesBeforeHosted = vendors.traces.length;
+    await failure('WRITE_DENIED', 'zone record add', add, ['--execute', '--confirm', hostedPreview.preview.digest], hosted);
+    assert.equal(vendors.traces.length, tracesBeforeHosted, 'A hosted run without a write setting sends nothing');
+    await execute('zone record delete', remove);
+    await execute('zone record add', add);
+    const deleteResponder = vendors.responders.get('/api/zones/records/delete')!;
+    vendors.responders.set('/api/zones/records/delete', () => ({ status: 403, body: { status: 'error', errorMessage: 'Access was denied.' } }));
+    const deniedPreview = await success('zone record delete', remove);
+    const denied = await failure('PERMISSION_DENIED', 'zone record delete', remove, ['--execute', '--confirm', deniedPreview.preview.digest]);
+    assert.match(denied.error.message, /HTTP 403: Access was denied; audit ID/);
+    await failure('REPLAY_DENIED', 'zone record delete', remove, ['--execute', '--confirm', deniedPreview.preview.digest]);
+    vendors.responders.set('/api/zones/records/delete', deleteResponder);
+    assert.equal(recordExists, true, 'A refused write changed nothing');
+    await configure();
   }
   if (task === 'B3.CR-014') {
     await configure(['OP-049'], { tokenKind: 'single-use' });
