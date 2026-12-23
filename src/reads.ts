@@ -12,6 +12,8 @@ const record = (value: unknown): value is Record<string, unknown> => value !== n
 const sensitive = /password|secret|^token$|^privateKey$|^stackTrace$|^innerError/i;
 const vendorSecret = /password|secret/i;
 type Secrets = { show: boolean };
+// A symbol cannot collide with text the server returns, so only values hidden here raise the notice.
+const redacted = Symbol('redacted');
 const outputRowLimit = (full: boolean) => full ? 10000 : 100;
 
 export function readInputs(contract: ReadContract, options: Record<string, string>, full: boolean) {
@@ -80,7 +82,7 @@ function project(value: unknown, shape: Shape, nullable = false, path = 'respons
     .map(([key, field]) => [key, project(value[key], field, key === 'proxy', `${path}.${key}`, omitted, secrets)]));
   if (secrets) for (const [key, item] of Object.entries(value)) {
     if (!vendorSecret.test(key) || typeof item !== 'string' || item === '') continue;
-    projected[key] = secrets.show ? item : '[REDACTED]';
+    projected[key] = secrets.show ? item : redacted;
   }
   return projected;
 }
@@ -253,7 +255,9 @@ export async function readOperation(profile: Profile, command: string, token: st
   }
   const bounds: Record<string, { returned: number; available: number; complete: boolean }> = {};
   const truncations: Record<string, { returned: number; available: number }> = {};
+  let hidden = false;
   const bound = (value: unknown, path: string): unknown => {
+    if (value === redacted) { hidden = true; return '[REDACTED]'; }
     if (typeof value === 'string') {
       const stringLimit = full ? 1000000 : 1000;
       if (value.length > stringLimit) { complete = false; truncations[path] = { returned: stringLimit, available: value.length }; }
@@ -285,5 +289,5 @@ export async function readOperation(profile: Profile, command: string, token: st
       ...(Object.keys(omittedFields).length ? { omittedFields } : {}),
       ...(stoppedBy ? { stoppedBy } : {}),
       ...(continuation === undefined ? {} : { nextPage: continuation }) },
-    ...(secrets && !secrets.show && JSON.stringify(projected).includes('"[REDACTED]"') ? { secrets: { hidden: true, help: secretHint } } : {}) } };
+    ...(hidden ? { secrets: { hidden: true, help: secretHint } } : {}) } };
 }

@@ -23,6 +23,7 @@ For `zone dnssec properties get`, `zone record get` and `cache list`, omitted no
 This reporting applies even with `--full`; use a protected result file for exact response bytes.
 Required envelope and collection fields and the types of projected fields are validated before output.
 `settings get` and `zone record get` show passwords and secrets the server returns, such as TSIG `sharedSecret` and proxy passwords, as `[REDACTED]` with a `secrets` notice, unless `showSecrets` is on as described in the [README](../README.md#safety).
+An empty value is left out.
 Every other read leaves such fields out of ordinary output, and `token` and `privateKey` fields are never shown, whatever the switch says.
 Session output preserves the existing typed identity and permission projection.
 Opaque app configuration produces only metadata, even when its keys do not look like secrets.

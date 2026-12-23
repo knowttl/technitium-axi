@@ -239,6 +239,12 @@ export async function readJourney({ task, temporary, env, run, executable, vendo
         assert.equal(hidden.response.proxy.password, '[REDACTED]');
         assert.equal(hidden.response.tsigKeys[0].sharedSecret, '[REDACTED]');
         assert.deepEqual(hidden.secrets, { hidden: true, help: 'Set showSecrets: true in the profile, or TECHNITIUM_AXI_SHOW_SECRETS=true for an environment profile, to show vendor secrets.' }, 'Hidden vendor secrets name the setting that shows them');
+        assert.equal((await success([...argumentsFor(row), '--fields', 'version'])).secrets, undefined, 'No notice when the output holds no hidden value');
+        vendors.responders.set(row.path, () => ({ body: { status: 'ok', response: { ...row.response.response, proxy: null, tsigKeys: [], dnsServerDomain: '[REDACTED]' } } }));
+        const literal = await success([...argumentsFor(row), '--full']);
+        assert.equal(literal.response.dnsServerDomain, '[REDACTED]');
+        assert.equal(literal.secrets, undefined, 'Server text that looks like the marker is not a hidden value');
+        vendors.responders.set(row.path, () => ({ bytes, contentType }));
         await writeFile(config, JSON.stringify({ version: 1, profiles: { alpha: { ...profile, showSecrets: true } } }), { mode: 0o600 });
         const shown = await success([...argumentsFor(row), '--full']);
         assert.equal(shown.response.proxy.password, 'SYNTHETIC-proxy-canary');
