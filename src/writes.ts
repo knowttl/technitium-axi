@@ -450,9 +450,11 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
   const cluster = contract.command.startsWith('admin cluster ');
   if (cluster && options.reconcile && (!options.confirm || !/^[a-f0-9-]{36}\.[a-f0-9]{64}$/.test(options.confirm))) usage('Reconciliation requires the exact preview confirmation');
   if (cluster && profile.tokenKind === 'single-use') throw new ToolError('TOKEN_KIND', 'Cluster verification requires multiple authenticated requests', 'Select an API or session profile', 1);
-  const clusterBefore: ClusterState | undefined = cluster ? options.reconcile && options.confirm
-    ? (await journalEntry(journalPath(options.confirm)) as { clusterBefore: ClusterState }).clusterBefore
-    : await clusterState(profile, token, parameters.node) : undefined;
+  const clusterRead = !cluster ? undefined : options.reconcile && options.confirm
+    ? await journalEntry(journalPath(options.confirm)).then(entry => ({ topology: entry.clusterBefore as ClusterState, serverDomain: entry.beforeServerDomain as string | undefined }))
+    : await clusterState(profile, token, parameters.node);
+  const clusterBefore = clusterRead?.topology;
+  const beforeServerDomain = clusterRead?.serverDomain;
   if (contract.id === 'OP-126' && clusterBefore && Number(parameters.configRefreshIntervalSeconds ?? clusterBefore.configRefreshIntervalSeconds) <= Number(parameters.heartbeatRefreshIntervalSeconds ?? clusterBefore.heartbeatRefreshIntervalSeconds)) usage('Config refresh interval must exceed heartbeat refresh interval');
   const acquisition = contract.id === 'OP-002' || contract.id === 'OP-003' && parameters.pass !== undefined;
   if (['OP-003', 'OP-004', 'OP-008', 'OP-009', 'OP-010', 'OP-011', 'OP-013'].includes(contract.id) && !acquisition && profile.tokenKind !== 'session') throw new ToolError('TOKEN_KIND', 'A Standard session is required', 'Explicitly sign in with a session profile', 1);
@@ -540,9 +542,10 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
   const postcondition = async (expected: string | undefined) => {
     // Topology cannot prove that an asynchronous notification or resync was scheduled.
     if (options.reconcile && ['OP-129', 'OP-130'].includes(contract.id)) return false;
-    if (clusterBefore) return clusterMatches(contract.id, parameters, clusterBefore, options.reconciliation
-      ? await clusterState(options.reconciliation.profile, options.reconciliation.token, undefined)
-      : await clusterState(profile, token, parameters.node));
+    if (clusterBefore) {
+      const after = options.reconciliation ? await clusterState(options.reconciliation.profile, options.reconciliation.token, undefined) : await clusterState(profile, token, parameters.node);
+      return clusterMatches(contract.id, parameters, clusterBefore, after.topology, { before: beforeServerDomain, after: after.serverDomain, replacement: options.reconciliation !== undefined });
+    }
     if (contract.id === 'OP-030' && resyncSerial !== undefined) {
       const serial = await soaSerial(profile, token, parameters);
       const distance = (serial - resyncSerial + 4294967296) % 4294967296;
@@ -635,7 +638,7 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
   }
   await using credentialStore = ['OP-002', 'OP-005'].includes(contract.id) ? await lockCredentialStore() : undefined;
   if (mutating) {
-    try { await files.create(path, JSON.stringify({ auditId, digest, operation: capability, state: 'intent', postconditionHash: expected, resyncSerial, clusterBefore })); }
+    try { await files.create(path, JSON.stringify({ auditId, digest, operation: capability, state: 'intent', postconditionHash: expected, resyncSerial, clusterBefore, beforeServerDomain })); }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new ToolError('REPLAY_DENIED', 'This confirmed mutation already has a durable intent', 'Inspect its protected journal entry and reconcile the original audit ID; do not replay', 1);
       throw new ToolError('JOURNAL_FAILED', 'Durable intent could not be recorded', 'Repair the protected journal before executing any mutation', 1);
@@ -684,7 +687,7 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
       const reason = unsupported ? 'The server does not provide this operation' : vendorMessage(value as Record<string, unknown>)?.replace(/\.$/, '');
       refusal = new ToolError(unsupported ? 'UNSUPPORTED_OPERATION' : 'UPSTREAM_ERROR', `Server refused the operation${reason ? `: ${reason}` : ''}; audit ID ${auditId}${profile.tokenKind === 'single-use' ? '; credential consumed' : ''}`,
         'The server reported an explicit failure; fix the cause and preview again', 1);
-      await files.write(path, JSON.stringify({ auditId, digest, operation: capability, state: 'failed', postconditionHash: expected, resyncSerial, clusterBefore }));
+      await files.write(path, JSON.stringify({ auditId, digest, operation: capability, state: 'failed', postconditionHash: expected, resyncSerial, clusterBefore, beforeServerDomain }));
       throw refusal;
     }
     checkStatus(value);
@@ -732,7 +735,7 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
       if (!completed) throw new Error('Transfer completion is not proven');
     }
     const partial = contract.id === 'OP-029' && object(value.response) && object(value.response.failed) && Object.keys(value.response.failed).length > 0;
-    if (mutating) await files.write(path, JSON.stringify({ auditId, digest, operation: capability, state: partial ? 'partial' : 'completed', postconditionHash: expected, resyncSerial, clusterBefore }));
+    if (mutating) await files.write(path, JSON.stringify({ auditId, digest, operation: capability, state: partial ? 'partial' : 'completed', postconditionHash: expected, resyncSerial, clusterBefore, beforeServerDomain }));
     return { bytes: response.bytes, projection: { status: partial ? 'partial' : 'ok', operation: capability,
       ...(partial && object(value.response) ? { deleted: value.response.deleted, failed: value.response.failed } : {}), ...(mutating ? { auditId } : {}),
       ...resolution,

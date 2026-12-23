@@ -38,7 +38,7 @@ export async function main(args: string[]): Promise<void> {
         const value = args[i + 1];
         const hasValue = value !== undefined && !value.startsWith('-');
         if (hasValue) i++;
-        if (!hasValue || (value === '' && ['--config', '--profile', '--result-file', '--input-file'].includes(arg))) {
+        if (!hasValue || (value === '' && ['--config', '--profile', '--result-file', '--input-file', '--reconcile-profile'].includes(arg))) {
           missingValueFlag ??= arg;
           continue;
         }

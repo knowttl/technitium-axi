@@ -145,6 +145,9 @@ Changed listeners, URLs and certificates never cause automatic credential forwar
 After a lost response, retain the audit ID and use the original input and confirmation with `--reconcile` on the original trusted binding.
 For init, init-join, primary delete, secondary leave and promote, add `--reconcile-profile <name>` to verify through an explicitly configured trusted replacement profile after a listener or identity change, or after a named operation removes the proxy route it was sent through.
 The replacement profile is used only for the read and receives no mutation.
+After delete or leave, the answering node must report the server domain recorded before the operation, without its cluster domain suffix.
+Two uninitialized servers that report the same domain cannot be told apart by this check.
+A delete or leave record with no usable recorded domain, including one written by an earlier release, reconciles only through the original profile and stays `OUTCOME_UNKNOWN` through a replacement profile.
 An unreachable or unverifiable target remains `OUTCOME_UNKNOWN` and must not be replayed.
 
 Literal `node=cluster` is accepted only for supported dashboard aggregation and blocking relay operations.
