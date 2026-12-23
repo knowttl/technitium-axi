@@ -37,6 +37,7 @@ export async function clusterJourney({ task, env, run, executable, vendors, conf
   vendors.tokens.set('beta', token);
   let nodes!: ClusterNode[], initialized!: Record<string, boolean>, options!: typeof timers, zones!: { replicated: number; local: string }, deny!: boolean, drop!: boolean, pulls!: number, replacementNode: string | undefined, unreachablePrimary: boolean,
     loseRoute!: boolean, routeLost!: boolean, impostor: string | undefined, clusterDomain!: string, domains!: Record<string, [string | null, string | null]>;
+  let stateDenied = false;
   const replacementToken = `replacement-${randomUUID()}`;
   const reset = (id: string) => {
     nodes = [
@@ -62,6 +63,7 @@ export async function clusterJourney({ task, env, run, executable, vendors, conf
   const ok = (response?: unknown) => ({ body: { status: 'ok', ...(response ? { response } : {}) } });
   const rejected = () => ({ body: { status: 'error', errorMessage: 'Access denied or cluster prerequisite failed.' } });
   vendors.responders.set('/api/admin/cluster/state', (incoming, bytes) => {
+    if (stateDenied) return { body: { status: 'error', errorMessage: 'Access was denied.' } };
     if (replacementNode && incoming.socket.localPort === Number(new URL(vendors.origins[0]!).port)) { incoming.socket.destroy(); return {}; }
     const p = Object.fromEntries(new URLSearchParams(bytes.toString()));
     // Leave, promotion and deletion remove the membership or cluster API token that a named proxy read needs.
@@ -200,6 +202,23 @@ export async function clusterJourney({ task, env, run, executable, vendors, conf
       await failure('USAGE', full, { parameters: { heartbeatRefreshIntervalSeconds: 9 } });
       assert.equal(vendors.traces.length, beforeRequests);
       await failure('USAGE', full, { parameters: { configRefreshIntervalSeconds: 30, heartbeatRefreshIntervalSeconds: 45 } });
+      vendors.responders.set(`/api/admin/cluster/${path}`, original!);
+      // Modify does not imply View, so a caller that may not read the topology still reaches the vendor's own decision.
+      reset(id);
+      stateDenied = true;
+      const unknown = await success(full, input);
+      assert.deepEqual(unknown.preview.cluster, { topology: 'unknown', warning: 'The caller may not read the cluster state, so the preview cannot name affected members and the result is not verified' });
+      const applied = await success(full, input, ['--execute', '--confirm', unknown.preview.digest]);
+      assert.deepEqual([applied.status, applied.verified, applied.cluster.topology], ['ok', false, 'unknown']);
+      assert.deepEqual(options, parameters);
+      reset(id);
+      stateDenied = true;
+      vendors.responders.set(`/api/admin/cluster/${path}`, () => ({ body: { status: 'error', errorMessage: 'Access was denied.' } }));
+      const refused = await success(full, input);
+      const denial = await failure('PERMISSION_DENIED', full, input, ['--execute', '--confirm', refused.preview.digest]);
+      assert.match(denial.error.message, /^Server refused the operation: Access was denied; audit ID /);
+      assert.deepEqual(options, timers);
+      stateDenied = false;
       vendors.responders.set(`/api/admin/cluster/${path}`, original!);
     }
     if (id === '128' || id === '132') {

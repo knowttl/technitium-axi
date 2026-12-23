@@ -139,6 +139,8 @@ export async function usersJourney({ task, temporary, env, run, executable, vend
     // Regression #52: Modify does not imply View on the cluster state endpoint.
     vendors.responders.set('/api/admin/cluster/state', () => ({ body: { status: 'error', errorMessage: 'Access was denied.' } }));
     for (const action of ['create', 'set']) vendors.responders.set(`/api/admin/sso/users/${action}`, async (incoming, bytes) => {
+      // The vendor checks the actual caller's Administration Modify before it proxies or applies anything.
+      if (permission !== true) return { body: { status: 'error', errorMessage: 'Access was denied.' } };
       if (incoming.socket.localPort !== Number(new URL(vendors.origins[1]!).port)) {
         // Model the vendor secondary proxy, keeping its credential entirely outside the CLI.
         return await new Promise((resolve, reject) => {
@@ -199,14 +201,22 @@ export async function usersJourney({ task, temporary, env, run, executable, vend
     await failure('REPLAY_DENIED', 'admin sso user create', partial, ['--execute', '--confirm', partialPreview.preview.digest]);
     const mutations = () => vendors.traces.filter(trace => trace.path.startsWith('/api/admin/sso/')).length;
     const before = mutations();
+    const usersBefore = structuredClone([...users.entries()]);
     for (permission of [false, undefined, 'true']) for (const [command, parameters] of [
       ['create', create], ['set', { user: 'sso-renamed', displayName: 'Denied' }],
-    ]) await failure('PERMISSION_DENIED', `admin sso user ${command}`, parameters);
+    ]) {
+      const denied = await success(`admin sso user ${command}`, parameters);
+      const result = await invoke(`admin sso user ${command}`, parameters, ['--execute', '--confirm', denied.preview.digest]);
+      assert.equal(result.value.error.code, 'PERMISSION_DENIED', result.stdout);
+      assert.match(result.value.error.message, /Server refused the operation: Access was denied; audit ID/);
+    }
+    assert.equal(mutations(), before + 6);
+    assert.deepEqual([...users.entries()], usersBefore);
     permission = true;
     primary = true;
     await configure({ origin: vendors.origins[1] });
     await failure('PREREQUISITE_REQUIRED', 'admin sso user create', create);
-    assert.equal(mutations(), before);
+    assert.equal(mutations(), before + 6);
     for (const file of await readdir(join(env.XDG_STATE_HOME, 'technitium-axi', 'writes.log.d'))) assert.ok(!(await readFile(join(env.XDG_STATE_HOME, 'technitium-axi', 'writes.log.d', file), 'utf8')).includes(clusterToken));
     return;
   }

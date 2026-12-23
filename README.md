@@ -108,11 +108,13 @@ Password changes use `pass` and `newPass` SecretRefs; `totp` is also a SecretRef
 Section permission writes require the primary when clustering is enabled; the vendor enforces caller permissions.
 
 `admin sso user create` and `admin sso user set` require an initialized secondary profile.
-Preview and execution read the same selected caller's session with `includeInfo=true` and require exactly `info.permissions.Administration.canModify: true` before dispatch.
+Preview and execution read the same selected caller's session with `includeInfo=true` to find the route.
+The vendor decides whether the caller has Administration Modify.
+Its `Access was denied.` refusal returns `PERMISSION_DENIED` with the vendor's message, and the journal records the attempt as failed.
 Topology comes from that session response, so a Modify-only caller needs no separate Administration View grant.
 The preview names the requested secondary, effective primary and caller.
 The vendor proxy supplies its cluster identity; the tool never acquires that identity.
-Direct primary calls, missing or malformed permissions, and single-use credentials fail before SSO mutation.
+Direct primary calls and single-use credentials fail before SSO mutation.
 
 `admin sso set` and `admin ldap set` update only supplied fields and use the vendor primary proxy when clustered.
 Booleans and LDAP ports use JSON boolean and integer values; `ldapSslOption` is `None`, `StartTLS` or `LDAPS`.
@@ -126,7 +128,10 @@ A successful configuration read does not prove a successful LDAP bind.
 
 Cluster lifecycle commands are available under `admin cluster`, with `primary` and `secondary` subgroups.
 Run `inventory --json` for their exact typed inputs and routing scopes.
-Cluster preflight and verification require Administration View in addition to the vendor's Modify or Delete permission.
+Cluster preflight and verification read the topology, which needs Administration View.
+When the vendor refuses that read with `Access was denied.`, the preview continues with `cluster.topology: unknown` and a warning, and cannot name affected members.
+Execution then sends the write and the vendor decides, and a successful result reports `verified: false` because the topology cannot be read back.
+A vendor `Access was denied.` refusal of any write returns `PERMISSION_DENIED`.
 Use an API token or Standard session; single-use tokens cannot support the required reads.
 Previews bind the selected topology, describe replicated effects and identify affected members.
 

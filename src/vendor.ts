@@ -61,6 +61,9 @@ export async function vendorRequest(profile: Profile, path: string, body: string
 }
 
 // Vendor refusal text is shown to the operator: strip control characters and bound the length.
+// The vendor raises this exact message from its permission checks, which run before any change is applied.
+export const accessDenied = (value: unknown): boolean => object(value) && value.status === 'error' && value.errorMessage === 'Access was denied.';
+
 export function vendorMessage(value: Record<string, unknown>): string | undefined {
   return typeof value.errorMessage === 'string' ? value.errorMessage.replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 300) || undefined : undefined;
 }

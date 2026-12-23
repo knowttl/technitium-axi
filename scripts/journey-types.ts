@@ -26,14 +26,14 @@ export interface WriteOutput {
   preview: {
     digest: string; permitted: boolean; operation: string;
     upload: { sha256: string }; sideEffects: string[]; replaces: unknown[];
-    routing: { replication: string }; target: unknown;
+    routing: { replication: string }; target: unknown; cluster: unknown;
   };
   error: { code: string; message: string };
   result: { sha256: string };
   response: unknown; status: string; auditId: string; operation: string;
   warningMessage: string; mutation: string; verifiedProfile: string; verifiedOrigin: string;
   deleted: unknown; failed: unknown;
-  help: string[]; cluster: { uncertainty: string };
+  help: string[]; cluster: { uncertainty: string; topology?: string }; verified?: boolean;
 }
 export type WriteArgs = [command: string, input: WriteInput, flags?: string[], extraEnv?: NodeJS.ProcessEnv];
 export type SecretWriteContext = WriteContext & { secret: string };
