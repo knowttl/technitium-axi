@@ -3,6 +3,7 @@ declare module '*dist/catalogue.js' {
 }
 declare module '*dist/read-contracts.js' {
   export const readContracts: typeof import('../src/read-contracts.ts').readContracts;
+  export const secretReads: typeof import('../src/read-contracts.ts').secretReads;
 }
 declare module '*dist/private-file.js' {
   export const PrivateFiles: typeof import('../src/private-file.ts').PrivateFiles;

@@ -8,6 +8,9 @@ export interface ReadContract {
   pageSizeField?: 'zonesPerPage' | 'entriesPerPage';
 }
 
+// Confidential reads whose documented objects can carry vendor secrets such as TSIG keys and proxy passwords.
+export const secretReads = new Set(['OP-050', 'OP-079']);
+
 // Contracts reviewed against Technitium DNS Server API at 0dd592aad21eced4221a9a46204cb1a299972ca0.
 // Only documented fields are eligible for ordinary output; unknown fields stay in protected results.
 // Union of every rData field Technitium emits per record type; enum-like and numeric fields vary between names and numbers.

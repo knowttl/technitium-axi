@@ -10,7 +10,8 @@
       "flags": [
         "--json",
         "--help"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "inventory",
@@ -20,7 +21,8 @@
       "flags": [
         "--json",
         "--help"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "status",
@@ -33,7 +35,8 @@
         "--help",
         "--config",
         "--profile"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "user session get",
@@ -47,7 +50,8 @@
         "--config",
         "--profile",
         "--result-file"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "auth status",
@@ -59,7 +63,8 @@
         "--help",
         "--config",
         "--profile"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "auth login",
@@ -76,7 +81,8 @@
         "--confirm",
         "--result-file",
         "--reconcile"
-      ]
+      ],
+      "access": "write"
     },
     {
       "command": "auth logout",
@@ -93,7 +99,8 @@
         "--confirm",
         "--result-file",
         "--reconcile"
-      ]
+      ],
+      "access": "write"
     },
     {
       "command": "profile list",
@@ -104,7 +111,8 @@
         "--json",
         "--help",
         "--config"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "config path",
@@ -115,7 +123,8 @@
         "--json",
         "--help",
         "--config"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "config import",
@@ -127,7 +136,8 @@
         "--help",
         "--config",
         "--input-file"
-      ]
+      ],
+      "access": "write"
     },
     {
       "command": "doctor",
@@ -139,7 +149,8 @@
         "--help",
         "--config",
         "--profile"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "user profile get",
@@ -162,7 +173,8 @@
         "--max-bytes",
         "--max-requests",
         "--max-elapsed-ms"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "user check-for-update",
@@ -185,7 +197,8 @@
         "--max-bytes",
         "--max-requests",
         "--max-elapsed-ms"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "dashboard metrics json",
@@ -208,7 +221,8 @@
         "--max-bytes",
         "--max-requests",
         "--max-elapsed-ms"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "dashboard metrics text",
@@ -230,7 +244,8 @@
         "--max-bytes",
         "--max-requests",
         "--max-elapsed-ms"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "dashboard stats get",
@@ -310,7 +325,8 @@
         "--dont-trim-query-type-data",
         "--start",
         "--end"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "dashboard stats get-top",
@@ -411,7 +427,8 @@
         "--limit",
         "--no-reverse-lookup",
         "--only-rate-limited-clients"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "zone list",
@@ -485,7 +502,8 @@
         "--filter-type",
         "--page-number",
         "--zones-per-page"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "zone catalog list",
@@ -517,7 +535,8 @@
         "--max-requests",
         "--max-elapsed-ms",
         "--node"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "zone export",
@@ -555,7 +574,8 @@
         "--max-elapsed-ms",
         "--node",
         "--zone"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "zone options get",
@@ -611,7 +631,8 @@
         "--zone",
         "--include-available-catalog-zone-names",
         "--include-available-tsig-key-names"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "zone permission get",
@@ -659,7 +680,8 @@
         "--node",
         "--zone",
         "--include-users-and-groups"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "zone dnssec view-ds",
@@ -699,7 +721,8 @@
         "--max-elapsed-ms",
         "--node",
         "--zone"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "zone dnssec properties get",
@@ -739,7 +762,8 @@
         "--max-elapsed-ms",
         "--node",
         "--zone"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "zone record get",
@@ -795,7 +819,8 @@
         "--domain",
         "--zone",
         "--list-zone"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "cache list",
@@ -839,7 +864,8 @@
         "--max-elapsed-ms",
         "--domain",
         "--direction"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "allowed list",
@@ -891,7 +917,8 @@
         "--node",
         "--domain",
         "--direction"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "allowed export",
@@ -921,7 +948,8 @@
         "--max-requests",
         "--max-elapsed-ms",
         "--node"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "blocked list",
@@ -973,7 +1001,8 @@
         "--node",
         "--domain",
         "--direction"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "blocked export",
@@ -1003,7 +1032,8 @@
         "--max-requests",
         "--max-elapsed-ms",
         "--node"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "app list",
@@ -1035,7 +1065,8 @@
         "--max-requests",
         "--max-elapsed-ms",
         "--node"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "app list-store-apps",
@@ -1067,7 +1098,8 @@
         "--max-requests",
         "--max-elapsed-ms",
         "--node"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "app config get",
@@ -1105,7 +1137,8 @@
         "--max-elapsed-ms",
         "--node",
         "--name"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "dns-client health-check",
@@ -1153,7 +1186,8 @@
         "--node",
         "--domain",
         "--type"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "settings get",
@@ -1176,7 +1210,8 @@
         "--max-bytes",
         "--max-requests",
         "--max-elapsed-ms"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "settings get-tsig-key-names",
@@ -1199,7 +1234,8 @@
         "--max-bytes",
         "--max-requests",
         "--max-elapsed-ms"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "settings backup",
@@ -1422,7 +1458,8 @@
             "emptyZip": "valid protected result"
           }
         }
-      }
+      },
+      "access": "read"
     },
     {
       "command": "dhcp lease list",
@@ -1445,7 +1482,8 @@
         "--max-bytes",
         "--max-requests",
         "--max-elapsed-ms"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "dhcp scope list",
@@ -1468,7 +1506,8 @@
         "--max-bytes",
         "--max-requests",
         "--max-elapsed-ms"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "dhcp scope get",
@@ -1500,7 +1539,8 @@
         "--max-requests",
         "--max-elapsed-ms",
         "--name"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "admin session list",
@@ -1532,7 +1572,8 @@
         "--max-requests",
         "--max-elapsed-ms",
         "--node"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "admin user list",
@@ -1564,7 +1605,8 @@
         "--max-requests",
         "--max-elapsed-ms",
         "--node"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "admin user get",
@@ -1612,7 +1654,8 @@
         "--node",
         "--user",
         "--include-groups"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "admin group list",
@@ -1644,7 +1687,8 @@
         "--max-requests",
         "--max-elapsed-ms",
         "--node"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "admin group get",
@@ -1692,7 +1736,8 @@
         "--node",
         "--group",
         "--include-users"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "admin permission list",
@@ -1724,7 +1769,8 @@
         "--max-requests",
         "--max-elapsed-ms",
         "--node"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "admin permission get",
@@ -1764,7 +1810,8 @@
         "--max-elapsed-ms",
         "--section",
         "--include-users-and-groups"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "admin sso get",
@@ -1796,7 +1843,8 @@
         "--max-requests",
         "--max-elapsed-ms",
         "--include-groups"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "admin cluster state",
@@ -1836,7 +1884,8 @@
         "--max-elapsed-ms",
         "--node",
         "--include-server-ip-addresses"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "admin cluster primary transfer-config",
@@ -1963,7 +2012,8 @@
             "emptyZip": "valid protected result"
           }
         }
-      }
+      },
+      "access": "read"
     },
     {
       "command": "log list",
@@ -1995,7 +2045,8 @@
         "--max-requests",
         "--max-elapsed-ms",
         "--node"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "log download",
@@ -2041,7 +2092,8 @@
         "--node",
         "--file-name",
         "--limit"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "log query",
@@ -2201,7 +2253,8 @@
         "--qname",
         "--qtype",
         "--qclass"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "log export",
@@ -2334,7 +2387,8 @@
         "--qname",
         "--qtype",
         "--qclass"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "admin ldap get",
@@ -2366,7 +2420,8 @@
         "--max-requests",
         "--max-elapsed-ms",
         "--include-groups"
-      ]
+      ],
+      "access": "read"
     },
     {
       "command": "admin cluster init",
@@ -2406,7 +2461,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "admin cluster primary delete",
@@ -2443,7 +2499,8 @@
         "required": [],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "admin cluster primary join",
@@ -2486,7 +2543,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "admin cluster primary remove-secondary",
@@ -2523,7 +2581,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "admin cluster primary delete-secondary",
@@ -2560,7 +2619,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "admin cluster primary update-secondary",
@@ -2603,7 +2663,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "admin cluster primary set-options",
@@ -2642,7 +2703,8 @@
         "required": [],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "admin cluster init-join",
@@ -2692,7 +2754,8 @@
           "primaryNodeTotp"
         ],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "admin cluster secondary leave",
@@ -2729,7 +2792,8 @@
         "required": [],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "admin cluster secondary notify",
@@ -2770,7 +2834,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "admin cluster secondary resync",
@@ -2805,7 +2870,8 @@
         "required": [],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "admin cluster secondary update-primary",
@@ -2844,7 +2910,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "admin cluster secondary promote",
@@ -2881,7 +2948,8 @@
         "required": [],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "admin cluster update-ip-address",
@@ -2919,7 +2987,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "dhcp lease remove",
@@ -2959,7 +3028,8 @@
         "secrets": [],
         "baseline": null,
         "target": "Exactly one of clientIdentifier or hardwareAddress"
-      }
+      },
+      "access": "write"
     },
     {
       "command": "dhcp lease convert-to-reserved",
@@ -2999,7 +3069,8 @@
         "secrets": [],
         "baseline": null,
         "target": "Exactly one of clientIdentifier or hardwareAddress"
-      }
+      },
+      "access": "write"
     },
     {
       "command": "dhcp lease convert-to-dynamic",
@@ -3039,7 +3110,8 @@
         "secrets": [],
         "baseline": null,
         "target": "Exactly one of clientIdentifier or hardwareAddress"
-      }
+      },
+      "access": "write"
     },
     {
       "command": "dhcp scope set",
@@ -3245,7 +3317,8 @@
           }
         },
         "target": "Existing scope; baseline.newName is the current name when renaming; collections replace the selected collection"
-      }
+      },
+      "access": "write"
     },
     {
       "command": "dhcp scope add-reserved-lease",
@@ -3288,7 +3361,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "dhcp scope remove-reserved-lease",
@@ -3327,7 +3401,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "dhcp scope enable",
@@ -3364,7 +3439,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "dhcp scope disable",
@@ -3401,7 +3477,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "dhcp scope delete",
@@ -3438,7 +3515,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "user login",
@@ -3487,7 +3565,8 @@
           "localResult": "issued Standard session stored privately; optional exact protected result",
           "hostedResult": "caller and credential revision bound protected custody"
         }
-      }
+      },
+      "access": "write"
     },
     {
       "command": "user create-token",
@@ -3536,7 +3615,8 @@
           "localResult": "required protected result file",
           "hostedResult": "caller and credential revision bound protected custody"
         }
-      }
+      },
+      "access": "write"
     },
     {
       "command": "user create-single-use-token",
@@ -3575,7 +3655,8 @@
           "localResult": "required protected result file",
           "hostedResult": "caller and credential revision bound protected custody"
         }
-      }
+      },
+      "access": "write"
     },
     {
       "command": "user logout",
@@ -3608,7 +3689,8 @@
         "required": [],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "user session delete",
@@ -3645,7 +3727,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "user change-password",
@@ -3690,7 +3773,8 @@
           "totp"
         ],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "user 2fa init",
@@ -3729,7 +3813,8 @@
           "localResult": "required protected result file",
           "hostedResult": "caller and credential revision bound protected custody"
         }
-      }
+      },
+      "access": "write"
     },
     {
       "command": "user 2fa enable",
@@ -3768,7 +3853,8 @@
           "totp"
         ],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "user 2fa disable",
@@ -3801,7 +3887,8 @@
         "required": [],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "user profile set",
@@ -3837,7 +3924,8 @@
         "required": [],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "admin session create-token",
@@ -3882,7 +3970,8 @@
           "localResult": "required protected result file",
           "hostedResult": "caller and credential revision bound protected custody"
         }
-      }
+      },
+      "access": "write"
     },
     {
       "command": "admin session delete",
@@ -3920,7 +4009,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "admin user create",
@@ -3962,7 +4052,8 @@
           "pass"
         ],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "admin user set",
@@ -4009,7 +4100,8 @@
           "newPass"
         ],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "admin user delete",
@@ -4046,7 +4138,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "admin group create",
@@ -4084,7 +4177,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "admin group delete",
@@ -4121,7 +4215,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "admin permission set",
@@ -4176,7 +4271,8 @@
           ],
           "shape": "Array of rows with boolean flags; empty arrays clear permissions; vendor retains Administrators, plus DNS Administrators for Zones or DHCP Administrators for DhcpServer; section writes require the primary"
         }
-      }
+      },
+      "access": "write"
     },
     {
       "command": "admin sso set",
@@ -4257,7 +4353,8 @@
         },
         "target": "Only supplied fields change; scopes and group maps replace their selected collection",
         "scopesEncoding": "pipe-delimited string array"
-      }
+      },
+      "access": "write"
     },
     {
       "command": "admin sso user create",
@@ -4298,7 +4395,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "admin sso user set",
@@ -4338,7 +4436,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "admin ldap set",
@@ -4434,7 +4533,8 @@
           }
         },
         "target": "Only supplied fields change; scopes and group maps replace their selected collection"
-      }
+      },
+      "access": "write"
     },
     {
       "command": "dashboard stats delete-all",
@@ -4469,7 +4569,8 @@
         "required": [],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "cache delete",
@@ -4506,7 +4607,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "cache flush",
@@ -4539,7 +4641,8 @@
         "required": [],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "allowed add",
@@ -4576,7 +4679,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "allowed delete",
@@ -4613,7 +4717,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "allowed flush",
@@ -4646,7 +4751,8 @@
         "required": [],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "allowed import",
@@ -4683,7 +4789,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "blocked add",
@@ -4720,7 +4827,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "blocked delete",
@@ -4757,7 +4865,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "blocked flush",
@@ -4790,7 +4899,8 @@
         "required": [],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "blocked import",
@@ -4827,7 +4937,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "zone create",
@@ -4890,7 +5001,8 @@
             "multipart"
           ]
         }
-      }
+      },
+      "access": "write"
     },
     {
       "command": "zone import",
@@ -4939,7 +5051,8 @@
             "text"
           ]
         }
-      }
+      },
+      "access": "write"
     },
     {
       "command": "zone clone",
@@ -4979,7 +5092,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "zone convert",
@@ -5019,7 +5133,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "zone enable",
@@ -5057,7 +5172,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "zone disable",
@@ -5095,7 +5211,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "zone delete",
@@ -5133,7 +5250,8 @@
         "secrets": [],
         "baseline": null,
         "target": "Exactly one of zone or nonempty zones array"
-      }
+      },
+      "access": "write"
     },
     {
       "command": "zone resync",
@@ -5171,7 +5289,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "zone options set",
@@ -5229,7 +5348,8 @@
         ],
         "secrets": [],
         "baseline": "/api/zones/options/get"
-      }
+      },
+      "access": "write"
     },
     {
       "command": "zone permission set",
@@ -5284,7 +5404,8 @@
           ],
           "shape": "Array of rows; permission flags are booleans; an empty user array clears user permissions; group replacements retain Administrators and DNS Administrators with all permissions"
         }
-      }
+      },
+      "access": "write"
     },
     {
       "command": "zone dnssec sign",
@@ -5338,7 +5459,8 @@
           "pemZskPrivateKey"
         ],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "zone dnssec unsign",
@@ -5376,7 +5498,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "zone dnssec properties convert-to-nsec",
@@ -5414,7 +5537,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "zone dnssec properties convert-to-nsec3",
@@ -5454,7 +5578,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "zone dnssec properties update-nsec3-params",
@@ -5494,7 +5619,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "zone dnssec properties update-dns-key-ttl",
@@ -5534,7 +5660,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "zone dnssec properties update-private-key",
@@ -5576,7 +5703,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "zone dnssec properties delete-private-key",
@@ -5616,7 +5744,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "zone dnssec properties publish-all-private-keys",
@@ -5654,7 +5783,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "zone dnssec properties rollover-dns-key",
@@ -5694,7 +5824,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "zone dnssec properties retire-dns-key",
@@ -5734,7 +5865,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "zone dnssec properties activate-ksk-dns-key",
@@ -5773,7 +5905,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "zone dnssec properties add-private-key",
@@ -5822,7 +5955,8 @@
           "pemPrivateKey"
         ],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "zone record add",
@@ -6265,7 +6399,8 @@
             ]
           }
         }
-      }
+      },
+      "access": "write"
     },
     {
       "command": "zone record update",
@@ -6708,7 +6843,8 @@
             ]
           }
         }
-      }
+      },
+      "access": "write"
     },
     {
       "command": "zone record delete",
@@ -7151,7 +7287,8 @@
             ]
           }
         }
-      }
+      },
+      "access": "write"
     },
     {
       "command": "dns-client resolve",
@@ -7201,7 +7338,8 @@
           "OP-077.resolve",
           "OP-077.import"
         ]
-      }
+      },
+      "access": "write"
     },
     {
       "command": "settings set",
@@ -7808,7 +7946,8 @@
           "json"
         ],
         "secretRows": "tsigKeys rows require a SecretRef for sharedSecret"
-      }
+      },
+      "access": "write"
     },
     {
       "command": "settings force-update-block-lists",
@@ -7841,7 +7980,8 @@
         "required": [],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "settings temporary-disable-blocking",
@@ -7878,7 +8018,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "app download-and-install",
@@ -7917,7 +8058,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "app download-and-update",
@@ -7956,7 +8098,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "app uninstall",
@@ -7993,7 +8136,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "app config set",
@@ -8035,7 +8179,8 @@
         ],
         "baseline": null,
         "config": "File SecretRef containing the exact opaque config string; never printed"
-      }
+      },
+      "access": "write"
     },
     {
       "command": "app install",
@@ -8077,7 +8222,8 @@
           "file": "required protected absolute ZIP path",
           "transport": "multipart first binary file; parameters in query string"
         }
-      }
+      },
+      "access": "write"
     },
     {
       "command": "app update",
@@ -8119,7 +8265,8 @@
           "file": "required protected absolute ZIP path",
           "transport": "multipart first binary file; parameters in query string"
         }
-      }
+      },
+      "access": "write"
     },
     {
       "command": "settings restore",
@@ -8172,7 +8319,8 @@
           "file": "required protected absolute ZIP path",
           "transport": "multipart first binary file; parameters in query string"
         }
-      }
+      },
+      "access": "write"
     },
     {
       "command": "log delete",
@@ -8210,7 +8358,8 @@
         ],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "log delete-all",
@@ -8245,7 +8394,8 @@
         "required": [],
         "secrets": [],
         "baseline": null
-      }
+      },
+      "access": "write"
     },
     {
       "command": "admin group set",
@@ -8285,7 +8435,8 @@
         ],
         "secrets": [],
         "baseline": "/api/admin/groups/get"
-      }
+      },
+      "access": "write"
     },
     {
       "command": "admin ldap test",
@@ -8360,8 +8511,9 @@
             "type": "string"
           }
         },
-        "target": "Outbound LDAP bind using stored fields and explicit overrides; requires exact OP-143 write grant"
-      }
+        "target": "Outbound LDAP bind using stored fields and explicit overrides. It counts as the write OP-143"
+      },
+      "access": "write"
     }
   ],
   "dhcpFields": {

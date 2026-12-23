@@ -1198,7 +1198,8 @@
                 "ttl": 0,
                 "rData": {
                   "protocol": "Tls",
-                  "forwarder": "192.0.2.53"
+                  "forwarder": "192.0.2.53",
+                  "proxyPassword": "[REDACTED]"
                 }
               }
             ]
@@ -1716,12 +1717,14 @@
           "type": "Http",
           "address": "proxy.example.test",
           "port": 8080,
-          "username": "synthetic"
+          "username": "synthetic",
+          "password": "[REDACTED]"
         },
         "tsigKeys": [
           {
             "keyName": "key-1",
-            "algorithmName": "hmac-sha256"
+            "algorithmName": "hmac-sha256",
+            "sharedSecret": "[REDACTED]"
           }
         ]
       },

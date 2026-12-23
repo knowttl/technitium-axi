@@ -14,7 +14,8 @@ export interface Profile {
   username?: string;
   caFile?: string;
   tlsServerName?: string;
-  writes?: { allowWrites: boolean; operations: string[] };
+  showSecrets?: boolean;
+  writes?: { allowWrites?: boolean; operations?: string[] };
 }
 interface Config { version: 1; defaultProfile?: string; profiles: Record<string, Profile> }
 const profileName = '^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$';
@@ -73,11 +74,26 @@ export async function acquisitionKey(): Promise<string> {
   return files.read(path);
 }
 
-export function readOnly(): boolean {
-  const value = process.env.TECHNITIUM_AXI_READ_ONLY?.toLowerCase();
-  if (value === undefined || ['0', 'false'].includes(value)) return false;
+function flag(name: string): boolean | undefined {
+  const value = process.env[name]?.toLowerCase();
+  if (value === undefined) return undefined;
+  if (['0', 'false'].includes(value)) return false;
   if (['1', 'true'].includes(value)) return true;
-  return invalid('TECHNITIUM_AXI_READ_ONLY must be a boolean');
+  return invalid(`${name} must be a boolean`);
+}
+
+export function readOnly(): boolean {
+  return flag('TECHNITIUM_AXI_READ_ONLY') ?? false;
+}
+
+export const hostedRun = () => process.env.TECHNITIUM_AXI_HOSTED === '1';
+export const secretHint = 'Set showSecrets: true in the profile, or TECHNITIUM_AXI_SHOW_SECRETS=true for an environment profile, to show vendor secrets.';
+
+// Absent settings allow writes. Hosted runs keep the former default until the host passes a setting.
+export function writeAllowed(profile: Profile, capability: string): boolean {
+  const writes = profile.writes;
+  if (readOnly() || (writes?.allowWrites ?? !hostedRun()) !== true) return false;
+  return writes?.operations === undefined || writes.operations.includes(capability);
 }
 
 function isProfile(value: unknown): value is Profile {
@@ -109,6 +125,7 @@ export async function loadConfig(path: string, explicit = false): Promise<Config
 
 export async function selectProfile(options: { config?: string; profile?: string }) {
   readOnly();
+  flag('TECHNITIUM_AXI_SHOW_SECRETS');
   const path = configPath(options.config);
   const config = await loadConfig(path, options.config !== undefined || process.env.TECHNITIUM_AXI_CONFIG !== undefined);
   const requested = options.profile ?? process.env.TECHNITIUM_AXI_PROFILE;
@@ -124,8 +141,10 @@ export async function selectProfile(options: { config?: string; profile?: string
     source = options.profile !== undefined ? 'flag' : 'profile-env';
     profile = selected;
   } else if (envFields.length) {
-    const value = Object.fromEntries(envFields.map(([field, suffix]) => [field, field === 'token'
+    const value: Record<string, unknown> = Object.fromEntries(envFields.map(([field, suffix]) => [field, field === 'token'
       ? { env: 'TECHNITIUM_AXI_TOKEN' } : process.env[`TECHNITIUM_AXI_${suffix}`]]));
+    const showSecrets = flag('TECHNITIUM_AXI_SHOW_SECRETS');
+    if (showSecrets !== undefined) value.showSecrets = showSecrets;
     if (!isProfile(value)) invalid('Incomplete or invalid environment profile');
     if (value.caFile && !isAbsolute(value.caFile)) invalid('Environment caFile must be an absolute path');
     name = 'env'; source = 'environment'; profile = value;

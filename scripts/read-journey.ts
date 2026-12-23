@@ -234,6 +234,25 @@ export async function readJourney({ task, temporary, env, run, executable, vendo
       assert.equal(value.result.sha256, hash(bytes));
       assert.equal((await stat(destination)).mode & 0o777, 0o600);
       for (const canary of ['SYNTHETIC-opaque-canary', 'SYNTHETIC-tsig-canary', 'SYNTHETIC-proxy-canary']) assert.ok(!JSON.stringify(value).includes(canary));
+      if (row.operation === 'OP-079' && !invokeHosted) {
+        const hidden = await success([...argumentsFor(row), '--full']);
+        assert.equal(hidden.response.proxy.password, '[REDACTED]');
+        assert.equal(hidden.response.tsigKeys[0].sharedSecret, '[REDACTED]');
+        assert.deepEqual(hidden.secrets, { hidden: true, help: 'Set showSecrets: true in the profile, or TECHNITIUM_AXI_SHOW_SECRETS=true for an environment profile, to show vendor secrets.' }, 'Hidden vendor secrets name the setting that shows them');
+        assert.equal((await success([...argumentsFor(row), '--fields', 'version'])).secrets, undefined, 'No notice when the output holds no hidden value');
+        vendors.responders.set(row.path, () => ({ body: { status: 'ok', response: { ...row.response.response, proxy: null, tsigKeys: [], dnsServerDomain: '[REDACTED]' } } }));
+        const literal = await success([...argumentsFor(row), '--full']);
+        assert.equal(literal.response.dnsServerDomain, '[REDACTED]');
+        assert.equal(literal.secrets, undefined, 'Server text that looks like the marker is not a hidden value');
+        vendors.responders.set(row.path, () => ({ bytes, contentType }));
+        await writeFile(config, JSON.stringify({ version: 1, profiles: { alpha: { ...profile, showSecrets: true } } }), { mode: 0o600 });
+        const shown = await success([...argumentsFor(row), '--full']);
+        assert.equal(shown.response.proxy.password, 'SYNTHETIC-proxy-canary');
+        assert.equal(shown.response.tsigKeys[0].sharedSecret, 'SYNTHETIC-tsig-canary');
+        assert.equal(shown.response.tsigKeys[0].keyName, 'key-1', 'The rest of the answer stays');
+        assert.equal(shown.secrets, undefined);
+        await configure('api');
+      }
       vendors.responders.set(row.path, () => ({ body: { status: 'error', errorMessage: token } }));
       await fail([...argumentsFor(row), '--result-file', destination], 'UPSTREAM_ERROR');
       assert.deepEqual(await readFile(destination), bytes, 'Failed read replaced the last valid result');

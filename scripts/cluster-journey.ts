@@ -207,9 +207,13 @@ export async function clusterJourney({ task, env, run, executable, vendors, conf
       reset(id);
       stateDenied = true;
       const unknown = await success(full, input);
-      assert.deepEqual(unknown.preview.cluster, { topology: 'unknown', warning: 'The caller may not read the cluster state, so the preview cannot name affected members and the result is not verified' });
+      const unknownCluster = { scope: 'selected node', effects: 'Change cluster timers; omitted timers remain unchanged', completion: 'selected-node state only',
+        topology: 'unknown', warning: 'The caller may not read the cluster state, so the preview cannot name affected members and the result is not verified' };
+      assert.deepEqual(unknown.preview.cluster, unknownCluster, 'An unknown topology keeps the operation effects and the uncertainty');
       const applied = await success(full, input, ['--execute', '--confirm', unknown.preview.digest]);
-      assert.deepEqual([applied.status, applied.verified, applied.cluster.topology], ['ok', false, 'unknown']);
+      assert.deepEqual([applied.status, applied.verified, applied.cluster], ['ok', false, unknownCluster]);
+      const unknownJournal = JSON.parse(await readFile(join(env.XDG_STATE_HOME!, 'technitium-axi', 'writes.log.d', `${unknown.preview.digest}.json`), 'utf8'));
+      assert.deepEqual([unknownJournal.state, unknownJournal.verified], ['completed', false], 'The journal records an unverified cluster result');
       assert.deepEqual(options, parameters);
       reset(id);
       stateDenied = true;

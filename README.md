@@ -1,6 +1,7 @@
 # technitium-axi
 
-Agent-facing CLI for Technitium DNS Server with reads and explicitly granted writes.
+Agent-facing CLI for Technitium DNS Server.
+Reads and writes are both allowed without a setting, the server decides what the selected credential may do, and every write previews first and needs a confirmation.
 It provides strict credential profiles, offline discovery, protected result files and a durable mutation journal.
 
 [Why](#why-this-exists) | [Quickstart](#quickstart) | [Commands](#commands) | [Writes](#writes) | [Safety](#safety) | [Configuration](#configuration) | [Limitations](#limitations) | [Development](#development)
@@ -10,7 +11,7 @@ It provides strict credential profiles, offline discovery, protected result file
 Agents need to inspect a DNS server without holding broad credentials or flooding their context.
 `technitium-axi` returns bounded TOON output by default (`--json` serializes the same projection) with next-step hints on errors.
 Collections, strings, pages, requests, time and response bytes all have caps.
-Vendor mutations require explicit grants and preview confirmation, and secrets are only accepted as references, never inline.
+Vendor mutations require a preview and its confirmation, and secrets are only accepted as references, never inline.
 
 ## Quickstart
 
@@ -85,7 +86,7 @@ See [protected results](docs/reads.md) for result replacement and destination pe
 Booleans and integers use JSON types; list fields use arrays of strings.
 Write commands use the flags listed in their `--help`, rather than the read projection and paging flags.
 
-Account actions use the same grants, protected input and preview confirmation as other writes.
+Account actions use the same write setting, protected input and preview confirmation as other writes.
 `user login` (also `auth login`) explicitly acquires a Standard session with `user`, a `pass` SecretRef and an optional `totp` SecretRef.
 Select a `tokenKind: "session"` profile with a matching `username` and `token: {"stored": true}` to use the issued session on subsequent calls.
 Only the issued session is stored, bound to the profile name, origin, username, token kind and TLS settings; passwords and one-time codes are discarded.
@@ -123,7 +124,7 @@ Scopes and group maps replace the selected collection; omitted fields persist.
 `ssoClientSecret` and `ldapBindPassword` require SecretRefs, and masked `************` values are rejected as secret inputs.
 An SSO restart can lose the response after saving: `OUTCOME_UNKNOWN` requires trusted readback and must never trigger a replay.
 `admin ldap test` uses stored connection fields with optional explicit overrides and does not save configuration.
-It performs an outbound bind, so it requires the exact `OP-143` write grant and is denied in read-only mode even though the vendor requires only Administration View.
+It performs an outbound bind, so it counts as a write (`OP-143`) and is denied in read-only mode even though the vendor requires only Administration View.
 A successful configuration read does not prove a successful LDAP bind.
 
 Cluster lifecycle commands are available under `admin cluster`, with `primary` and `secondary` subgroups.
@@ -210,22 +211,30 @@ Omitted fields are preserved, arrays replace collections, and empty arrays clear
 Structured rows retain the listed column order when encoded for the vendor, including option bytes, static routes, exclusions and reservations.
 Scope setters and reservation addition need a reusable API or session credential for their preflight reads.
 
-Mutations require the selected file profile's `writes.allowWrites` to be `true` and its `writes.operations` to contain the exact capability from the inventory.
-The accepted grant values live in `technitium-axi schema --json`; there are no wildcard grants.
-`TECHNITIUM_AXI_READ_ONLY=true` or `1` overrides all mutation grants; `false` or `0` leaves grants effective.
-`dns-client resolve` without `parameters.import: true` needs no write grant; importing requires `OP-077.import`.
+Reads and writes are both allowed without a setting, for file profiles and environment profiles alike.
+The server decides what the selected credential may do, so give it only the permissions you want an agent to have.
+`TECHNITIUM_AXI_READ_ONLY=true` or `1` refuses every write, whatever the profile says.
+`false` or `0` leaves the profile setting in charge.
+A profile can restrict writes further, as a workaround rather than the recommended way to scope access.
+`writes.allowWrites: false` refuses every write.
+A `writes.operations` list allows only the exact capabilities it names, and an empty list refuses every write.
+The accepted capability values live in `technitium-axi schema --json`, and there are no wildcards.
+To keep the former read-only default, set `"writes": { "allowWrites": false }` or `TECHNITIUM_AXI_READ_ONLY=true`.
+Hosted execution (`TECHNITIUM_AXI_HOSTED=1`) keeps the former default until the host passes a setting, so a write there needs `writes.allowWrites: true`.
+`dns-client resolve` without `parameters.import: true` is a read.
+Importing is the write capability `OP-077.import`.
 The resolve response includes the DNS reply and any DNSSEC `warningMessage`.
 When import is requested, a nonempty DNSSEC warning suppresses import and reports `mutation: suppressed`.
 
 Cache deletion (`OP-054`) accepts a `domain`; cache flush (`OP-055`) takes an empty `parameters` object.
-Allowed and blocked lists each support `add`, `delete`, `flush` and `import`, with their exact operation grants shown in the inventory.
+Allowed and blocked lists each support `add`, `delete`, `flush` and `import`, with their exact operation IDs shown in the inventory.
 Add and delete accept `domain`; flush takes empty parameters.
 Imports accept `{"parameters":{"allowedZones":["a.test","b.test"]}}` or `blockedZones` for the blocked list.
 These arrays are sent as comma-separated form fields, including duplicates or an empty array; imports merge membership and do not use uploads.
 Each import entry must be nonempty and contain no ASCII whitespace, ASCII control characters or commas.
 Dashboard history deletion (`OP-019`) accepts an optional `node` and preserves current query counters.
 
-For example, authorize only record additions with this field in the selected profile:
+For example, restrict a profile to record additions with this field:
 
 ```json
 "writes": { "allowWrites": true, "operations": ["OP-049"] }
@@ -259,10 +268,13 @@ This moves only the journal; stored sessions and the acquisition key stay under 
 The journal stores operation identity, state and keyed hashes, plus the preflight topology for cluster lifecycle reconciliation; it never stores secrets.
 Failure to persist an intent prevents dispatch.
 Dispatched mutations never retry automatically.
-An explicit error response is a definitive refusal for every mutation whose handler validates before it changes anything: it returns `UPSTREAM_ERROR` with the server's message and the audit ID, and the journal entry becomes `failed`.
+An explicit error response is a definitive refusal for every mutation whose handler validates before it changes anything.
+It returns `UPSTREAM_ERROR`, or `PERMISSION_DENIED` when the server reports `Access was denied.`, with the server's message and the audit ID, and the journal entry becomes `failed`.
 Examples are a secondary zone whose primary is unreachable, a resync of a non-secondary zone, or a record that does not exist.
 A missing endpoint (HTTP 404) is a definitive `UNSUPPORTED_OPERATION` refusal.
-A lost response, a non-JSON response or an unproven postcondition returns `OUTCOME_UNKNOWN` and an audit ID.
+HTTP 401 and 403 are definitive `AUTH_REQUIRED` and `PERMISSION_DENIED` refusals for every mutation, because nothing changed, and they pass on the server's message when it sends one.
+A lost response, any other non-JSON response or an unproven postcondition returns `OUTCOME_UNKNOWN` and an audit ID.
+A cluster write whose topology the caller may not read previews and reports the operation effects with `topology: unknown`, and its receipt and journal entry record `verified: false`.
 Mutations that can apply part of a change before failing keep `OUTCOME_UNKNOWN` for an error response, with an audit ID: operations with a baseline, DHCP scope creation, cluster operations, bulk zone deletion, imports (including DNS-client imports), restore, app installation, update, uninstall and configuration changes, multi-field account and configuration setters, SSO user creation with group membership, zone creation with catalog membership, record renames, and record changes that also create a PTR record or reverse zone; `user logout` reports `revoke-failed` when revocation cannot be confirmed.
 Never replay an uncertain write or create a new preview to bypass its journal entry.
 
@@ -291,7 +303,7 @@ The upload is read before preview or dispatch and bound into the confirmation by
 For imports, `upload.format: "text"` sends the exact file bytes with `Content-Type: text/plain`; the default format is `"multipart"`.
 Creation uploads require multipart format.
 Zone imports also accept inline zone text in `parameters.records` through the form transport.
-Zone creation, cloning, conversion, enable, disable, deletion and resync use the same preview and exact-grant boundary.
+Zone creation, cloning, conversion, enable, disable, deletion and resync use the same preview and write setting.
 Delete accepts either `parameters.zone` or a nonempty `parameters.zones` array; mixed batch results report `status: "partial"` with the deleted and failed targets.
 Resync requires an API or session credential, reads the original SOA serial, then checks up to three complete zone reads for serial advancement.
 SOA matching trims leading and trailing dots, ignores case and normalizes internationalized zone names to ASCII while preserving distinct ASCII labels.
@@ -316,11 +328,19 @@ After dispatch they are reported as consumed, or consumed-or-uncertain on an unk
 
 ## Safety
 
-- Writes follow the [grant, confirmation and journal policy](#writes).
+- Writes follow the [write setting, confirmation and journal policy](#writes).
 - Ordinary reads never acquire, refresh or store credentials.
 - `status` and the no-argument view perform one unauthenticated HTTPS status read and send no credential.
 - `user session get` returns a redacted projection.
   `--result-file` additionally saves the exact confidential JSON in an atomic protected file and reports its path, byte count and SHA-256.
+- Vendor secrets are hidden by default.
+  In `settings get` and `zone record get`, documented objects that carry a password or secret, such as TSIG `sharedSecret` and proxy `password`, show it as `[REDACTED]`, and the output adds `secrets.hidden` with the setting that shows them.
+  The rest of the answer stays.
+- `"showSecrets": true` in the profile, or `TECHNITIUM_AXI_SHOW_SECRETS=true` for an environment profile, shows those values.
+  The switch is never a command line flag, so an agent cannot turn it on in a call.
+- The selected token, stored sessions and any `token` or `privateKey` field are never shown, whatever the switch says.
+- New tokens and two-factor secrets are delivered only to `--result-file`, and any read can save its exact response there, as before.
+  `zone export` ordinary output stays metadata only.
 - Config and CA files must be owned by the current user and not writable by group or others.
   File SecretRefs and stored credentials must additionally deny all group and other access.
   These reads reject symlinks and redirected paths before consuming the file.
@@ -345,6 +365,7 @@ Partial environment profiles fail without borrowing fields.
 
 The environment profile uses `TECHNITIUM_AXI_ORIGIN`, `TECHNITIUM_AXI_AUTH`, `TECHNITIUM_AXI_TOKEN_KIND` and `TECHNITIUM_AXI_TOKEN`.
 Optional fields use the same prefix: `TECHNITIUM_AXI_USERNAME`, `TECHNITIUM_AXI_CA_FILE` and `TECHNITIUM_AXI_TLS_SERVER_NAME`.
+`TECHNITIUM_AXI_SHOW_SECRETS` (`1`, `0`, `true` or `false`) sets `showSecrets` for an environment profile only.
 Environment-only profiles and env SecretRefs work when no config file is present.
 Relative `caFile` paths resolve beside the config file that declares them; environment profiles require an absolute CA path.
 
