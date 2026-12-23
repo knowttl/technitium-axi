@@ -1717,12 +1717,14 @@
           "type": "Http",
           "address": "proxy.example.test",
           "port": 8080,
-          "username": "synthetic"
+          "username": "synthetic",
+          "password": "[REDACTED]"
         },
         "tsigKeys": [
           {
             "keyName": "key-1",
-            "algorithmName": "hmac-sha256"
+            "algorithmName": "hmac-sha256",
+            "sharedSecret": "[REDACTED]"
           }
         ]
       },

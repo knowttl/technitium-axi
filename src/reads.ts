@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { secretHint, type Profile } from './credentials.js';
 import { ToolError } from './errors.js';
-import { readContracts } from './read-contracts.js';
+import { readContracts, secretReads } from './read-contracts.js';
 import type { ReadContract, Shape } from './read-contracts.js';
 import { checkStatus, vendorRequest } from './vendor.js';
 import { validateNode } from './routing.js';
@@ -11,8 +11,6 @@ const usage = (message: string): never => { throw new ToolError('USAGE', message
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 const sensitive = /password|secret|^token$|^privateKey$|^stackTrace$|^innerError/i;
 const vendorSecret = /password|secret/i;
-// Confidential reads whose documented objects can carry vendor secrets such as TSIG keys and proxy passwords.
-export const secretReads = new Set(['OP-050', 'OP-079']);
 type Secrets = { show: boolean };
 const outputRowLimit = (full: boolean) => full ? 10000 : 100;
 
