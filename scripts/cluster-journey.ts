@@ -1,6 +1,6 @@
 import type { SecretWriteContext } from './journey-types.ts';
 import assert from 'node:assert/strict';
-import { X509Certificate } from 'node:crypto';
+import { X509Certificate, createHash } from 'node:crypto';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { request } from 'node:https';
 import { join } from 'node:path';
@@ -35,7 +35,8 @@ export async function clusterJourney({ task, env, run, executable, vendors, conf
     ['133', 'update-ip-address', 'updateIpAddress', { node: 'S', ipAddresses: ['192.0.2.21', '2001:0db8:0:0:0:0:0:21'] }],
   ];
   vendors.tokens.set('beta', token);
-  let nodes!: ClusterNode[], initialized!: Record<string, boolean>, options!: typeof timers, zones!: { replicated: number; local: string }, deny!: boolean, drop!: boolean, pulls!: number, replacementNode: string | undefined, unreachablePrimary: boolean;
+  let nodes!: ClusterNode[], initialized!: Record<string, boolean>, options!: typeof timers, zones!: { replicated: number; local: string }, deny!: boolean, drop!: boolean, pulls!: number, replacementNode: string | undefined, unreachablePrimary: boolean,
+    loseRoute!: boolean, routeLost!: boolean, impostor: string | undefined, clusterDomain!: string;
   const reset = (id: string) => {
     nodes = [
       { id: 100, name: 'dns-p.cluster.example.test', url: pUrl, ipAddresses: ['192.0.2.10'], type: 'Primary' },
@@ -44,20 +45,26 @@ export async function clusterJourney({ task, env, run, executable, vendors, conf
     ];
     if (id === '121' || id === '127') nodes = nodes.filter(row => row.id !== 200);
     if (id === '119') nodes = nodes.filter(row => row.id === 100);
-    initialized = { P: id !== '119', S: id !== '127', keep: true };
+    initialized = { P: id !== '119', S: id !== '127', keep: true, other: false };
     options = { ...timers };
     zones = { replicated: 7, local: 'preserved local zone' };
     deny = false; drop = false; pulls = 0; replacementNode = undefined; unreachablePrimary = false;
+    loseRoute = false; routeLost = false; impostor = undefined; clusterDomain = 'cluster.example.test';
   };
   const selected = (incoming: IncomingMessage, p: Record<string, string>) => p.node ?? (incoming.socket.localPort === Number(new URL(vendors.origins[1]!).port) ? 'S' : 'P');
-  const state = (node: string): Record<string, unknown> & { clusterInitialized: boolean | undefined; clusterNodes?: (ClusterNode & { state: string })[] } => ({ version: '15.4', dnsServerDomain: `dns-${node.toLowerCase()}.cluster.example.test`, clusterInitialized: initialized[node],
-    ...(initialized[node] ? { clusterDomain: 'cluster.example.test', ...options,
+  const state = (node: string): Record<string, unknown> & { clusterInitialized: boolean | undefined; clusterNodes?: (ClusterNode & { state: string })[] } => ({ version: '15.4',
+    // Leaving or deleting a cluster strips the cluster domain from the server domain.
+    dnsServerDomain: initialized[node] ? `dns-${node.toLowerCase()}.cluster.example.test` : `dns-${node.toLowerCase()}`, clusterInitialized: initialized[node],
+    ...(initialized[node] ? { clusterDomain, ...options,
       clusterNodes: nodes.map(row => ({ ...row, state: row.id === ({ P: 100, S: 200, keep: 300 } as Record<string, number>)[node] ? 'Self' : 'Connected', ...(row.id === 200 && pulls ? { configLastSynced: '2024-01-01T00:00:01Z' } : {}) })) } : {}) });
   const ok = (response?: unknown) => ({ body: { status: 'ok', ...(response ? { response } : {}) } });
   const rejected = () => ({ body: { status: 'error', errorMessage: 'Access denied or cluster prerequisite failed.' } });
   vendors.responders.set('/api/admin/cluster/state', (incoming, bytes) => {
     if (replacementNode && incoming.socket.localPort === Number(new URL(vendors.origins[0]!).port)) { incoming.socket.destroy(); return {}; }
-    return ok(state(replacementNode ?? selected(incoming, Object.fromEntries(new URLSearchParams(bytes.toString())))));
+    const p = Object.fromEntries(new URLSearchParams(bytes.toString()));
+    // Leave, promotion and deletion remove the membership or cluster API token that a named proxy read needs.
+    if (routeLost && p.node !== undefined) { incoming.socket.destroy(); return {}; }
+    return ok(state(replacementNode ?? (p.node === undefined ? impostor : undefined) ?? selected(incoming, p)));
   });
   vendors.responders.set('/api/zones/records/get', (_incoming, bytes) => {
     const p = Object.fromEntries(new URLSearchParams(bytes.toString()));
@@ -100,6 +107,7 @@ export async function clusterJourney({ task, env, run, executable, vendors, conf
     if (id === '129' || id === '130') { pulls++; zones.replicated = 42; }
     if (id === '132') { nodes = nodes.filter(row => row.id !== 100); nodes.find(row => row.id === 200)!.type = 'Primary'; if (p.forceDeletePrimary !== 'true') initialized.P = false; zones.replicated = 42; }
     if (id === '133') nodes.find(row => row.id === ({ P: 100, S: 200, keep: 300 } as Record<string, number>)[node])!.ipAddresses = ['192.0.2.21', '2001:db8::21'];
+    if (loseRoute) routeLost = true;
     if (drop) { incoming.socket.destroy(); return {}; }
     return ok(['129', '130'].includes(id) ? undefined : state(node));
   });
@@ -250,6 +258,64 @@ export async function clusterJourney({ task, env, run, executable, vendors, conf
         await failure('OUTCOME_UNKNOWN', full, input, ['--execute', '--confirm', preview.preview.digest]);
       }
       vendors.responders.set(route, apply);
+    }
+    if (id === '120' || id === '128' || id === '132') {
+      // Each operation is named through a proxy whose route disappears once the operation applies.
+      reset(id);
+      const [proxy, target] = id === '120' ? [1, 0] : [0, 1];
+      const targetNode = id === '120' ? 'P' : 'S';
+      await configure([`OP-${id}`], { origin: vendors.origins[proxy] });
+      parameters.node = targetNode;
+      loseRoute = true;
+      const pending = await success(full, input);
+      const unknown = await failure('OUTCOME_UNKNOWN', full, input, ['--execute', '--confirm', pending.preview.digest]);
+      assert.equal(routeLost, true);
+      const auditId = unknown.error.message.match(/audit ID ([a-f0-9-]+)/)![1]!;
+      const reconcile = ['--confirm', pending.preview.digest, '--reconcile', auditId];
+      await failure('OUTCOME_UNKNOWN', full, input, reconcile);
+      const settings = JSON.parse(await readFile(config, 'utf8'));
+      settings.defaultProfile = 'alpha';
+      const trust = async (origin: string) => {
+        settings.profiles.replacement = { ...settings.profiles.alpha, origin };
+        await writeFile(config, JSON.stringify(settings));
+      };
+      const withReplacement = [...reconcile, '--reconcile-profile', 'replacement'];
+      await trust(vendors.origins[target]!);
+      const beforeUsage = vendors.traces.length;
+      await failure('USAGE', full, input, ['--execute', '--confirm', pending.preview.digest, '--reconcile-profile', 'replacement']);
+      assert.equal(vendors.traces.length, beforeUsage);
+      // A replacement profile bound to the wrong node or cluster cannot prove the selected target.
+      await trust(vendors.origins[proxy]!);
+      await failure('OUTCOME_UNKNOWN', full, input, withReplacement);
+      await trust(vendors.origins[target]!);
+      impostor = id === '132' ? 'keep' : 'other';
+      await failure('OUTCOME_UNKNOWN', full, input, withReplacement);
+      impostor = undefined;
+      if (id === '132') {
+        clusterDomain = 'other.example.test';
+        await failure('OUTCOME_UNKNOWN', full, input, withReplacement);
+        clusterDomain = 'cluster.example.test';
+      }
+      const traceStart = vendors.traces.length;
+      const reconciled = await success(full, input, withReplacement);
+      assert.equal(reconciled.status, 'reconciled');
+      assert.equal(reconciled.verifiedProfile, 'replacement');
+      assert.equal(reconciled.verifiedOrigin, vendors.origins[target]);
+      // Only the selected trusted binding is read, with no node parameter forwarded to it.
+      assert.deepEqual(vendors.traces.slice(traceStart).map(({ path, identity, inputHash }) => ({ path, identity, inputHash })),
+        [{ path: '/api/admin/cluster/state', identity: ['alpha', 'beta'][target], inputHash: createHash('sha256').update('').digest('hex') }]);
+      // The confirmed mutation is never dispatched again, whether or not its original route has returned.
+      const dispatched = vendors.traces.filter(row => row.path === `/api/admin/cluster/${path}`).length;
+      await failure('TRANSPORT_FAILED', full, input, ['--execute', '--confirm', pending.preview.digest]);
+      routeLost = false;
+      await failure('CONFIRMATION_MISMATCH', full, input, ['--execute', '--confirm', pending.preview.digest]);
+      assert.equal(vendors.traces.filter(row => row.path === `/api/admin/cluster/${path}`).length, dispatched);
+      const trusted = await run(executable, ['admin', 'cluster', 'state', '--config', config, '--profile', 'replacement', '--full', '--json'], { env: { ...env, WRITE_TOKEN: token } });
+      assert.equal(trusted.code, 0, trusted.stdout + trusted.stderr);
+      const after = JSON.parse(trusted.stdout).response;
+      if (id === '132') assert.deepEqual(after.clusterNodes.map((row: ClusterNode & { state: string }) => [row.id, row.type, row.state]), [[200, 'Primary', 'Self'], [300, 'Secondary', 'Connected']]);
+      else assert.deepEqual([after.clusterInitialized, after.dnsServerDomain], [false, `dns-${targetNode.toLowerCase()}`]);
+      delete parameters.node;
     }
     if (id === '119' || id === '127') {
       const beforeInvalid = vendors.traces.length;

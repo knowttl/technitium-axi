@@ -2423,7 +2423,8 @@
         "--execute",
         "--confirm",
         "--result-file",
-        "--reconcile"
+        "--reconcile",
+        "--reconcile-profile"
       ],
       "routing": {
         "target": "selected or named node via vendor proxy",
@@ -2708,7 +2709,8 @@
         "--execute",
         "--confirm",
         "--result-file",
-        "--reconcile"
+        "--reconcile",
+        "--reconcile-profile"
       ],
       "routing": {
         "target": "selected or named node via vendor proxy",
@@ -2859,7 +2861,8 @@
         "--execute",
         "--confirm",
         "--result-file",
-        "--reconcile"
+        "--reconcile",
+        "--reconcile-profile"
       ],
       "routing": {
         "target": "selected or named node via vendor proxy",

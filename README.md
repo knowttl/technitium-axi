@@ -143,7 +143,7 @@ Graceful remove asks the secondary to leave; delete-secondary removes primary me
 Forced leave, delete and promotion can leave remote configuration behind, which requires separate reads through explicitly trusted profiles.
 Changed listeners, URLs and certificates never cause automatic credential forwarding to a new origin.
 After a lost response, retain the audit ID and use the original input and confirmation with `--reconcile` on the original trusted binding.
-For init and init-join, add `--reconcile-profile <name>` to verify through an explicitly configured trusted replacement profile after a listener or identity change.
+For init, init-join, primary delete, secondary leave and promote, add `--reconcile-profile <name>` to verify through an explicitly configured trusted replacement profile after a listener or identity change, or after a named operation removes the proxy route it was sent through.
 The replacement profile is used only for the read and receives no mutation.
 An unreachable or unverifiable target remains `OUTCOME_UNKNOWN` and must not be replayed.
 
