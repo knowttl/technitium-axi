@@ -31,7 +31,7 @@ export interface WriteOutput {
   error: { code: string; message: string };
   result: { sha256: string };
   response: unknown; status: string; auditId: string; operation: string;
-  warningMessage: string; mutation: string; verifiedProfile: string;
+  warningMessage: string; mutation: string; verifiedProfile: string; verifiedOrigin: string;
   deleted: unknown; failed: unknown;
   help: string[]; cluster: { uncertainty: string };
 }

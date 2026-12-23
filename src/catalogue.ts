@@ -28,7 +28,7 @@ export const commands = [
     ...(['OP-084', 'OP-125'].includes(item.id) ? { archive: archiveContract } : {}),
   })),
   ...writeContracts.map(item => ({ command: item.command, description: `Preview or execute ${item.command}`, effect: item.id === 'OP-077' ? 'conditional' : 'write', operation: item.id,
-    arguments: [], flags: [...writeFlags, ...(['OP-119', 'OP-127'].includes(item.id) ? ['--reconcile-profile'] : [])], routing: routing(item.id), input: { envelope: ['parameters', 'baseline', 'upload'], fields: item.fields,
+    arguments: [], flags: [...writeFlags, ...(['OP-119', 'OP-120', 'OP-127', 'OP-128', 'OP-132'].includes(item.id) ? ['--reconcile-profile'] : [])], routing: routing(item.id), input: { envelope: ['parameters', 'baseline', 'upload'], fields: item.fields,
       required: item.required, secrets: item.secrets ?? [], baseline: item.baselinePath ?? null,
       ...(['OP-002', 'OP-003', 'OP-004', 'OP-009', 'OP-099'].includes(item.id) ? { resultPolicy: { classification: 'confidential-fields', ordinaryOutput: 'metadata and approved projection only', localResult: item.id === 'OP-002' ? 'issued Standard session stored privately; optional exact protected result' : 'required protected result file', hostedResult: 'caller and credential revision bound protected custody' } } : {}),
       ...(['OP-022', 'OP-023'].includes(item.id) ? { upload: { file: 'protected absolute path', format: item.id === 'OP-023' ? ['multipart (default)', 'text'] : ['multipart'] } } : {}),

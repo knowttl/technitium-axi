@@ -32,7 +32,8 @@ export function validateCluster(parameters: Record<string, unknown>): void {
   }
 }
 
-export async function clusterState(profile: Profile, token: string, node: unknown): Promise<ClusterState> {
+// The server domain stays outside the topology because previews hash the topology.
+export async function clusterState(profile: Profile, token: string, node: unknown): Promise<{ topology: ClusterState; serverDomain: string | undefined }> {
   const body = node === undefined ? '' : new URLSearchParams({ node: String(node) }).toString();
   const result = await vendorRequest(profile, '/api/admin/cluster/state', body, token, {}, { bytes: 1024 * 1024, elapsedMs: 10000 });
   if (result.status !== 200 || result.contentType !== 'application/json') throw new ToolError('UPSTREAM_INVALID', 'Cluster state read failed', 'Read cluster state using an explicitly trusted profile', 1);
@@ -43,9 +44,9 @@ export async function clusterState(profile: Profile, token: string, node: unknow
     throw new ToolError('UPSTREAM_INVALID', 'Invalid cluster state', 'Check the selected server API version', 1);
   }
   // Heartbeats and synchronization timestamps change independently of the topology being approved.
-  return { clusterInitialized: state.clusterInitialized,
+  return { serverDomain: typeof state.dnsServerDomain === 'string' ? state.dnsServerDomain : undefined, topology: { clusterInitialized: state.clusterInitialized,
     ...(state.clusterInitialized ? { clusterDomain: String(state.clusterDomain), ...Object.fromEntries(clusterTimers.map(key => [key, state[key]])) } : {}),
-    clusterNodes: state.clusterInitialized ? (state.clusterNodes as Node[]).map(row => ({ id: row.id, name: row.name, url: row.url, ipAddresses: row.ipAddresses, type: row.type, state: row.state === 'Self' ? 'Self' : 'Remote' })).sort((a, b) => a.id - b.id) : [] };
+    clusterNodes: state.clusterInitialized ? (state.clusterNodes as Node[]).map(row => ({ id: row.id, name: row.name, url: row.url, ipAddresses: row.ipAddresses, type: row.type, state: row.state === 'Self' ? 'Self' : 'Remote' })).sort((a, b) => a.id - b.id) : [] } };
 }
 
 export function clusterPreview(id: string, p: Record<string, unknown>, before: ClusterState) {
@@ -76,6 +77,15 @@ function normalizeDomain(domain: string | undefined): string | undefined {
   return domain?.replace(/\.+$/, '').toLowerCase();
 }
 
+// Deleting cluster configuration strips the cluster domain from the server domain, so the remainder identifies the node afterwards.
+function domainAfterLeaving(serverDomain: unknown, clusterDomain: string | undefined): string | undefined {
+  if (typeof serverDomain !== 'string') return undefined;
+  const server = normalizeDomain(serverDomain)!;
+  const cluster = normalizeDomain(clusterDomain);
+  const remainder = cluster && server.endsWith(`.${cluster}`) ? server.slice(0, -cluster.length - 1) : server;
+  return /^\S+$/.test(remainder) ? remainder : undefined;
+}
+
 function normalizeIp(address: string): string {
   if (isIP(address) !== 6) return address;
   const scopeIndex = address.indexOf('%');
@@ -92,14 +102,20 @@ function normalizeNode(node: Node): Node {
   return { ...node, url: normalizeUrl(node.url), ipAddresses: node.ipAddresses?.map(normalizeIp) };
 }
 
-export function clusterMatches(id: string, p: Record<string, unknown>, before: ClusterState, after: ClusterState): boolean {
+export function clusterMatches(id: string, p: Record<string, unknown>, before: ClusterState, after: ClusterState,
+  server: { before: unknown; after: string | undefined; replacement: boolean }): boolean {
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
   const sameAddresses = (a: string[], b: unknown) => same(a.map(normalizeIp), (b as string[] | undefined)?.map(normalizeIp));
   const self = after.clusterNodes.find(row => row.state === 'Self');
   const oldSelf = before.clusterNodes.find(row => row.state === 'Self');
   const primary = after.clusterNodes.find(row => row.type === 'Primary');
   const oldPrimary = before.clusterNodes.find(row => row.type === 'Primary');
-  if (['OP-120', 'OP-128'].includes(id)) return !after.clusterInitialized;
+  if (['OP-120', 'OP-128'].includes(id)) {
+    const expected = domainAfterLeaving(server.before, before.clusterDomain);
+    // Without a recorded identity only the original binding, as before identity checks existed, can stand for the selected node.
+    if (expected === undefined) return !server.replacement && !after.clusterInitialized;
+    return !after.clusterInitialized && server.after !== undefined && normalizeDomain(server.after) === expected;
+  }
   if (!after.clusterInitialized) return false;
   if (id === 'OP-119') return normalizeDomain(after.clusterDomain) === normalizeDomain(String(p.clusterDomain)) && self?.type === 'Primary' && sameAddresses(self.ipAddresses, p.primaryNodeIpAddresses);
   if (id === 'OP-127') return self?.type === 'Secondary' && sameAddresses(self.ipAddresses, p.secondaryNodeIpAddresses) && primary !== undefined && normalizeUrl(primary.url) === normalizeUrl(String(p.primaryNodeUrl));

@@ -38,7 +38,7 @@ export async function main(args: string[]): Promise<void> {
         const value = args[i + 1];
         const hasValue = value !== undefined && !value.startsWith('-');
         if (hasValue) i++;
-        if (!hasValue || (value === '' && ['--config', '--profile', '--result-file', '--input-file'].includes(arg))) {
+        if (!hasValue || (value === '' && ['--config', '--profile', '--result-file', '--input-file', '--reconcile-profile'].includes(arg))) {
           missingValueFlag ??= arg;
           continue;
         }
@@ -102,7 +102,7 @@ export async function main(args: string[]): Promise<void> {
     const credential = await selectProfile(options);
     let reconciliation;
     if (readOptions['--reconcile-profile']) {
-      if (!readOptions['--reconcile'] || flags.has('--execute') || !['OP-119', 'OP-127'].includes(writeContract?.id ?? '')) throw new ToolError('USAGE', 'A replacement profile is supported only when reconciling cluster init or init-join', 'Supply --reconcile <audit-id> and --reconcile-profile <trusted-profile>');
+      if (!readOptions['--reconcile'] || flags.has('--execute')) throw new ToolError('USAGE', 'A replacement profile is supported only when reconciling', 'Supply --reconcile <audit-id> and --reconcile-profile <trusted-profile>');
       const replacement = await selectProfile({ ...options, profile: readOptions['--reconcile-profile'] });
       const replacementToken = await replacement.token();
       activeRedactor.add(replacementToken);
