@@ -379,7 +379,11 @@ npm run check:journey -- --task B1.01 --paths native --offline
 Native checks run on Linux in a loopback-only network namespace.
 See [Offline package journeys](docs/offline-checks.md) for Docker and `unshare` setup, skip behavior and the full native and Artium checks.
 See [CONTRIBUTING.md](CONTRIBUTING.md) for test-quality rules.
-Release automation builds, packs and publishes the package and does not run the test suite.
+Merging the release-please pull request tags the release, and the release workflow publishes it to npm only after the merge gate check passes on that exact commit.
+Its `verify` job runs `npm run test:full` with no publishing identity, and its `publish` job builds, packs and publishes only if `verify` succeeds.
+If `verify` fails, nothing is published, although the tag and GitHub release already exist.
+Fix the cause on `main` in a commit that release-please releases, such as `fix:`, then merge the next release-please pull request to release again.
+Use "Re-run failed jobs" on the release run only for a failure that did not come from the tagged code, because a re-run checks out the same commit.
 Run `npm run test:release` locally for the credential validator, vendor fixture and private file tests.
 `npm test` also checks the packed file list, offline installation, CLI help/version, and published module imports in a network namespace.
 Run this check alone with `npm run test:contract`.
