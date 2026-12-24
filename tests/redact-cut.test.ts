@@ -154,8 +154,17 @@ test("hides the RFC 3986 percent form of a secret with ! ' ( ) or *", () => {
   }
 });
 
+test('hides a secret whose / is escaped, also inside JSON', () => {
+  for (const secret of ['SYNTHETIC-token?with/odd+bytes~>canary', 'SYNTHETIC"a/b\nc', 'a/b"c']) {
+    const redactor = new Redactor();
+    redactor.add(secret);
+    assert.equal(redactor.text(`x ${secret.replaceAll('/', '\\/')} y`), 'x [REDACTED] y');
+    assert.equal(redactor.text(JSON.stringify(secret).replaceAll('/', '\\/')), '"[REDACTED]"');
+  }
+});
+
 test('settings secrets come from the field list and skip masks', () => {
-  assert.deepEqual(settingSecrets({ defaultRecordTtl: 300, proxyPassword: 'proxy-secret', webServiceTlsCertificatePassword: '************', dnsTlsCertificatePassword: 'tls-secret',
+  assert.deepEqual(settingSecrets({ defaultRecordTtl: 300, proxy: { type: 'Http', password: 'proxy-secret' }, webServiceTlsCertificatePassword: '************', dnsTlsCertificatePassword: 'tls-secret',
     tsigKeys: [{ keyName: 'one', sharedSecret: 'tsig-secret', algorithmName: 'hmac-sha256' }, { keyName: 'two', sharedSecret: '', algorithmName: 'hmac-sha256' }] }),
-  ['proxy-secret', 'tls-secret', 'tsig-secret']);
+  ['tsig-secret', 'tls-secret', 'proxy-secret']);
 });

@@ -67,7 +67,9 @@ export class Redactor {
   private readonly values = new Set<string>();
   add(value: string): void {
     if (!value) return;
-    const forms = [value, JSON.stringify(value).slice(1, -1), Buffer.from(value).toString('base64')];
+    const escaped = JSON.stringify(value).slice(1, -1);
+    // JSON writers may escape / as \/.
+    const forms = [value, escaped, value.replaceAll('/', '\\/'), escaped.replaceAll('/', '\\/'), Buffer.from(value).toString('base64')];
     // RFC 3986 also escapes ! ' ( ) and *, which encodeURIComponent and encodeURI leave alone.
     if (value.isWellFormed()) for (const encoded of [encodeURIComponent(value), encodeURI(value)]) forms.push(encoded, encoded.replace(/[!'()*]/g, letter => `%${letter.charCodeAt(0).toString(16).toUpperCase()}`));
     if (value.length >= MIN_ENCODED_SECRET) {
@@ -150,7 +152,10 @@ export function checkStatus(value: unknown, redactor: Redactor): asserts value i
   if (!object(value) || typeof value.status !== 'string') responseInvalid();
   if (value.status === 'invalid-token') throw new ToolError('AUTH_REQUIRED', 'The selected credential has expired or is invalid', 'Supply a valid credential for the same profile', 1);
   if (value.status === '2fa-required') throw new ToolError('TWO_FACTOR_REQUIRED', 'The server requires a second authentication factor', 'Supply a previously authenticated credential', 1);
-  if (value.status === 'error') throw new ToolError('UPSTREAM_ERROR', `Server reported an operation failure${vendorMessage(value, redactor) ? `: ${vendorMessage(value, redactor)}` : ''}`, 'Check the selected identity and operation permissions', 1);
+  if (value.status === 'error') {
+    const message = vendorMessage(value, redactor);
+    throw new ToolError('UPSTREAM_ERROR', `Server reported an operation failure${message ? `: ${message}` : ''}`, 'Check the selected identity and operation permissions', 1);
+  }
   if (value.status !== 'ok') responseInvalid();
 }
 

@@ -139,13 +139,13 @@ export function validateDhcpNetwork(parameters: Record<string, unknown>, current
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 const secretColumns = new Set(['sharedSecret']);
 
-// Every vendor secret in settings values, found by the field list. The server's masks are skipped.
-export function settingSecrets(values: Record<string, unknown>): string[] {
+// Every vendor secret in a settings answer, found by the field list. The server's masks are skipped.
+export function settingSecrets(response: Record<string, unknown>): string[] {
   const found: string[] = [];
-  for (const [key, value] of Object.entries(values)) {
-    const field = settingsFields[key];
-    if (field?.secret && typeof value === 'string') found.push(value);
-    if (field?.type === 'rows' && Array.isArray(value)) {
+  for (const [key, field] of Object.entries(settingsFields)) {
+    const value = settingValue(response, key);
+    if (field.secret && typeof value === 'string') found.push(value);
+    if (field.type === 'rows' && Array.isArray(value)) {
       for (const row of value) if (object(row)) for (const column of field.columns!) if (secretColumns.has(column) && typeof row[column] === 'string') found.push(row[column]);
     }
   }

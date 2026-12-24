@@ -361,6 +361,8 @@ async function baselineResponse(contract: WriteContract, profile: Profile, token
   const value: unknown = JSON.parse(result.bytes.toString());
   checkStatus(value, redactor);
   if (!object(value.response)) throw new ToolError('UPSTREAM_INVALID', 'Selected baseline fields are missing', 'Check the selected target and API version', 1);
+  // Registered from the raw answer, before any value is masked, dropped or selected.
+  if (contract.id === 'OP-080') for (const secret of settingSecrets(value.response)) redactor.add(secret);
   return value.response;
 }
 
@@ -638,9 +640,6 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
     }
     expectedState = { selected, preserved, ...('unchanged' in baseline ? { unchanged: baseline.unchanged } : {}) };
     expected = postconditionHash(expectedState);
-    if (contract.id === 'OP-080') {
-      for (const values of [baseline.selected, baseline.preserved, 'unchanged' in baseline ? baseline.unchanged : {}]) for (const secret of settingSecrets(values)) redactor.add(secret);
-    }
     Object.assign(parameters, baseline.preserved);
   }
   await using credentialStore = ['OP-002', 'OP-005'].includes(contract.id) ? await lockCredentialStore() : undefined;
