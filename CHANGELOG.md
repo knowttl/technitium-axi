@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.2](https://github.com/knowttl/technitium-axi/compare/technitium-axi-v0.2.1...technitium-axi-v0.2.2) (2026-12-24)
+
+
+### Bug Fixes
+
+* hide credentials before cutting text, and in every base64 form ([#116](https://github.com/knowttl/technitium-axi/issues/116)) ([39c1306](https://github.com/knowttl/technitium-axi/commit/39c13061d177bce40e725c311f889e0fd9cb313c))
+* redact selected secrets with percent escapes in any case ([#114](https://github.com/knowttl/technitium-axi/issues/114)) ([b34b2f7](https://github.com/knowttl/technitium-axi/commit/b34b2f731e5d6ca5380483370b47b7725f6aeeb9))
+
 ## [0.2.1](https://github.com/knowttl/technitium-axi/compare/technitium-axi-v0.2.0...technitium-axi-v0.2.1) (2026-12-24)
 
 
