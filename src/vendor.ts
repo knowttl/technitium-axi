@@ -45,7 +45,8 @@ function indexOfForm(text: string, form: Form, from: number): number {
   return -1;
 }
 
-// Replaces one form in one pass.
+// Replaces one form, left to right. A random credential fails the comparison
+// within a few characters, so only a form that repeats itself costs more time.
 function replaceForm(text: string, form: string, replacement: string): string {
   if (!form.includes('%')) return text.split(form).join(replacement);
   const wanted = compileForm(form);
