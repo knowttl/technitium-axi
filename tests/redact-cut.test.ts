@@ -27,15 +27,16 @@ async function served(contentType: string, body: string) {
 
 for (const [name, limit, place] of [['vendor message', 300, 'message'], ['Prometheus text', 1000, 'text'], ['bounded string', 1000, 'string']] as const) {
   for (const shift of [0, 1, 5, 9]) test(`a ${name} hides a credential that crosses its cut at ${shift}`, async () => {
-    new Redactor().add(token);
+    const redactor = new Redactor();
+    redactor.add(token);
     const text = `${'a'.repeat(limit - token.length + 5 + shift)}${token}${'b'.repeat(20)}`;
     let shown: string;
     if (place === 'message') {
-      shown = (() => { try { checkStatus({ status: 'error', errorMessage: text }); return ''; } catch (error) { return (error as Error).message; } })();
+      shown = (() => { try { checkStatus({ status: 'error', errorMessage: text }, redactor); return ''; } catch (error) { return (error as Error).message; } })();
     } else {
       await using fake = await served(place === 'text' ? 'text/plain' : 'application/json',
         place === 'text' ? text : JSON.stringify({ status: 'ok', response: { displayName: text } }));
-      const result = await readOperation(fake.profile, place === 'text' ? 'dashboard metrics text' : 'user profile get', token, {}, false);
+      const result = await readOperation(fake.profile, place === 'text' ? 'dashboard metrics text' : 'user profile get', token, {}, false, redactor);
       const projection = result.projection as unknown as { text?: string; response?: { displayName?: string } };
       shown = place === 'text' ? projection.text! : projection.response!.displayName!;
       assert.ok(shown.length > limit - 30, 'the cut keeps the text before the credential');
@@ -46,19 +47,22 @@ for (const [name, limit, place] of [['vendor message', 300, 'message'], ['Promet
 }
 
 test('a cut keeps ordinary text and counts exactly as before', async () => {
-  new Redactor().add(token);
+  const redactor = new Redactor();
+  redactor.add(token);
   const text = 'x'.repeat(1500);
-  assert.equal(cut(text, 1000), text.slice(0, 1000));
+  assert.deepEqual(cut(text, 1000, redactor), { text: text.slice(0, 1000), cut: true });
+  assert.deepEqual(cut(text, 1500, redactor), { text, cut: false });
   await using fake = await served('application/json', JSON.stringify({ status: 'ok', response: { displayName: text } }));
-  const result = await readOperation(fake.profile, 'user profile get', token, {}, false);
+  const result = await readOperation(fake.profile, 'user profile get', token, {}, false, redactor);
   const projection = result.projection as unknown as { response: { displayName: string }; output: { truncations: unknown } };
   assert.equal(projection.response.displayName, text.slice(0, 1000));
   assert.deepEqual(projection.output.truncations, { 'response.displayName': { returned: 1000, available: 1500 } });
 });
 
 test('a cut never lands inside a mark', () => {
-  new Redactor().add(token);
-  for (let limit = 1; limit < 12; limit++) assert.equal(cut(`a${token}`, limit), limit < 11 ? 'a' : 'a[REDACTED]');
+  const redactor = new Redactor();
+  redactor.add(token);
+  for (let limit = 1; limit < 12; limit++) assert.equal(cut(`a${token}`, limit, redactor).text, limit < 11 ? 'a' : 'a[REDACTED]');
 });
 
 test('the own credential is hidden as base64, base64url and percent-encoded base64 at every offset', () => {
@@ -99,4 +103,41 @@ test('a percent-encoded form is found at index 0 and right after the former matc
   const redactor = new Redactor();
   redactor.add('2/');
   assert.equal(redactor.text('2%2f2%2F'), '[REDACTED][REDACTED]');
+});
+
+test('two redactors at the same time each hide their own credential before the cut', () => {
+  const first = new Redactor(), second = new Redactor();
+  first.add('SYNTHETIC-first-canary');
+  second.add('SYNTHETIC-second-canary');
+  const message = (secret: string, redactor: InstanceType<typeof Redactor>) => {
+    try { checkStatus({ status: 'error', errorMessage: `${'a'.repeat(290)}${secret}` }, redactor); return ''; } catch (error) { return (error as Error).message; }
+  };
+  assert.doesNotMatch(message('SYNTHETIC-first-canary', first), /SYNT/);
+  assert.doesNotMatch(message('SYNTHETIC-second-canary', second), /SYNT/);
+  assert.equal(cut(`a${'SYNTHETIC-first-canary'}`, 5, first).text, 'a');
+  assert.equal(cut(`a${'SYNTHETIC-second-canary'}`, 5, second).text, 'a');
+});
+
+test('a vendor message hides a credential with a line break', () => {
+  const redactor = new Redactor();
+  const secret = 'SYNTHETIC-line\nbreak-canary';
+  redactor.add(secret);
+  assert.throws(() => checkStatus({ status: 'error', errorMessage: `bad ${secret} end` }, redactor), { message: 'Server reported an operation failure: bad [REDACTED] end' });
+});
+
+test('text that hiding made longer than its limit is reported as cut', async () => {
+  const redactor = new Redactor();
+  const short = 'SYNTH-08';
+  redactor.add(short);
+  const text = `${'a'.repeat(992)}${short}`;
+  {
+    await using fake = await served('text/plain', text);
+    const result = await readOperation(fake.profile, 'dashboard metrics text', token, {}, false, redactor);
+    assert.equal((result.projection as { complete?: boolean }).complete, false);
+  }
+  await using fake = await served('application/json', JSON.stringify({ status: 'ok', response: { displayName: text } }));
+  const result = await readOperation(fake.profile, 'user profile get', token, {}, false, redactor);
+  const projection = result.projection as unknown as { output: { complete: boolean; truncations?: unknown } };
+  assert.equal(projection.output.complete, false);
+  assert.deepEqual(projection.output.truncations, { 'response.displayName': { returned: 992, available: 1000 } });
 });

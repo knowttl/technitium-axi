@@ -121,8 +121,8 @@ export async function main(args: string[]): Promise<void> {
       { execute: flags.has('--execute'), ...(readOptions['--confirm'] ? { confirm: readOptions['--confirm'] } : {}),
         ...(readOptions['--reconcile'] ? { reconcile: readOptions['--reconcile'] } : {}), ...(reconciliation ? { reconciliation } : {}) }, activeRedactor)
       : readContract && readsModule && !['OP-001', 'OP-006'].includes(readContract.id)
-      ? await readsModule.readOperation(credential.profile, command, token, readOptions, flags.has('--full'), credential.profile.showSecrets === true)
-      : await vendorRead(credential.profile, command === '' || command === 'status' ? 'status' : 'user session get', token);
+      ? await readsModule.readOperation(credential.profile, command, token, readOptions, flags.has('--full'), activeRedactor, credential.profile.showSecrets === true)
+      : await vendorRead(credential.profile, command === '' || command === 'status' ? 'status' : 'user session get', token, activeRedactor);
     if ('secret' in result && typeof result.secret === 'string') activeRedactor.add(result.secret);
     let reference;
     if (options.resultFile) {

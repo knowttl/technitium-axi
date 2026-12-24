@@ -2,7 +2,7 @@ import { X509Certificate } from 'node:crypto';
 import { isIP } from 'node:net';
 import type { Profile } from './credentials.js';
 import { ToolError } from './errors.js';
-import { accessDenied, vendorRequest, checkStatus } from './vendor.js';
+import { accessDenied, vendorRequest, checkStatus, type Redactor } from './vendor.js';
 
 type Node = { id: number; name: string; url: string; ipAddresses: string[]; type: string; state: string; configLastSynced?: string };
 export type ClusterState = { clusterInitialized: boolean; clusterDomain?: string; clusterNodes: Node[]; [key: string]: unknown };
@@ -33,13 +33,13 @@ export function validateCluster(parameters: Record<string, unknown>): void {
 }
 
 // The server domain stays outside the topology because previews hash the topology.
-export async function clusterState(profile: Profile, token: string, node: unknown): Promise<{ topology: ClusterState; serverDomain: string | undefined }> {
+export async function clusterState(profile: Profile, token: string, node: unknown, redactor: Redactor): Promise<{ topology: ClusterState; serverDomain: string | undefined }> {
   const body = node === undefined ? '' : new URLSearchParams({ node: String(node) }).toString();
   const result = await vendorRequest(profile, '/api/admin/cluster/state', body, token, {}, { bytes: 1024 * 1024, elapsedMs: 10000 });
   if (result.status !== 200 || result.contentType !== 'application/json') throw new ToolError('UPSTREAM_INVALID', 'Cluster state read failed', 'Read cluster state using an explicitly trusted profile', 1);
   const value: unknown = JSON.parse(result.bytes.toString());
   if (accessDenied(value)) throw new ToolError('PERMISSION_DENIED', 'Server refused the cluster state read: Access was denied', 'Grant the caller Administration View to read the cluster topology', 1);
-  checkStatus(value);
+  checkStatus(value, redactor);
   const state = value.response;
   if (!object(state) || typeof state.clusterInitialized !== 'boolean' || state.clusterInitialized && (!Array.isArray(state.clusterNodes) || state.clusterNodes.some(row => !object(row) || !Number.isInteger(row.id) || typeof row.name !== 'string' || typeof row.url !== 'string' || !['Primary', 'Secondary'].includes(String(row.type)) || typeof row.state !== 'string' || !Array.isArray(row.ipAddresses) || row.ipAddresses.some(ip => typeof ip !== 'string' || !isIP(ip))))) {
     throw new ToolError('UPSTREAM_INVALID', 'Invalid cluster state', 'Check the selected server API version', 1);

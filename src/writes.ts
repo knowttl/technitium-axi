@@ -353,19 +353,19 @@ async function journalEntry(path: string): Promise<Record<string, any>> {
   }
 }
 
-async function baselineResponse(contract: WriteContract, profile: Profile, token: string, parameters: Record<string, unknown>) {
+async function baselineResponse(contract: WriteContract, profile: Profile, token: string, parameters: Record<string, unknown>, redactor: Redactor) {
   const target = new URLSearchParams();
   for (const key of contract.baselineTarget ?? []) if (parameters[key] !== undefined) target.set(key, String(parameters[key]));
   const result = await vendorRequest(profile, contract.baselinePath!, target.toString(), token, {}, { bytes: 16 * 1024 * 1024, elapsedMs: 10000 });
   if (result.status !== 200 || result.contentType !== 'application/json') throw new ToolError('UPSTREAM_INVALID', 'Baseline read failed', 'Repeat the selected target read', 1);
   const value: unknown = JSON.parse(result.bytes.toString());
-  checkStatus(value);
+  checkStatus(value, redactor);
   if (!object(value.response)) throw new ToolError('UPSTREAM_INVALID', 'Selected baseline fields are missing', 'Check the selected target and API version', 1);
   return value.response;
 }
 
-async function baselineRead(contract: WriteContract, profile: Profile, token: string, parameters: Record<string, unknown>, fields: string[]) {
-  return selectBaseline(contract, parameters, fields, await baselineResponse(contract, profile, token, parameters));
+async function baselineRead(contract: WriteContract, profile: Profile, token: string, parameters: Record<string, unknown>, fields: string[], redactor: Redactor) {
+  return selectBaseline(contract, parameters, fields, await baselineResponse(contract, profile, token, parameters, redactor));
 }
 
 function selectBaseline(contract: WriteContract, parameters: Record<string, unknown>, fields: string[], response: Record<string, unknown>) {
@@ -429,13 +429,13 @@ function selectBaseline(contract: WriteContract, parameters: Record<string, unkn
   return { selected, preserved, ...(contract.id === 'OP-080' ? { unchanged } : {}) };
 }
 
-async function soaSerial(profile: Profile, token: string, parameters: Record<string, unknown>): Promise<number> {
+async function soaSerial(profile: Profile, token: string, parameters: Record<string, unknown>, redactor: Redactor): Promise<number> {
   const form = new URLSearchParams({ domain: String(parameters.zone), zone: String(parameters.zone), listZone: 'false' });
   if (parameters.node !== undefined) form.set('node', String(parameters.node));
   const result = await vendorRequest(profile, '/api/zones/records/get', form.toString(), token, {}, { bytes: 16 * 1024 * 1024, elapsedMs: 10000 });
   if (result.status !== 200 || result.contentType !== 'application/json') throw new ToolError('UPSTREAM_INVALID', 'SOA read failed', 'Read the selected secondary zone', 1);
   const value: unknown = JSON.parse(result.bytes.toString());
-  checkStatus(value);
+  checkStatus(value, redactor);
   if (!object(value.response) || !Array.isArray(value.response.records)) usage('SOA read requires apex records');
   const soa = value.response.records.find(record => object(record) && record.type === 'SOA' && domainName(String(record.name)) === domainName(String(parameters.zone)));
   if (!object(soa) || !object(soa.rData) || !Number.isSafeInteger(soa.rData.serial)) usage('Selected zone SOA serial is missing');
@@ -452,7 +452,7 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
   if (cluster && profile.tokenKind === 'single-use') throw new ToolError('TOKEN_KIND', 'Cluster verification requires multiple authenticated requests', 'Select an API or session profile', 1);
   const clusterRead = !cluster ? undefined : options.reconcile && options.confirm
     ? await journalEntry(journalPath(options.confirm)).then(entry => ({ topology: entry.clusterBefore as ClusterState, serverDomain: entry.beforeServerDomain as string | undefined }))
-    : await clusterState(profile, token, parameters.node).catch((error: unknown) => {
+    : await clusterState(profile, token, parameters.node, redactor).catch((error: unknown) => {
       if (error instanceof ToolError && error.code === 'PERMISSION_DENIED') return { topology: undefined, serverDomain: undefined };
       throw error;
     });
@@ -469,7 +469,7 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
   let route: { requested: string; effective: string; caller: string } | undefined;
   if (['OP-116', 'OP-117'].includes(contract.id)) {
     if (profile.tokenKind === 'single-use') throw new ToolError('TOKEN_KIND', 'SSO preflight needs multiple requests', 'Use an API or session profile', 1);
-    const session = await identityResponse(profile, '/api/user/session/get', 'includeInfo=true', token);
+    const session = await identityResponse(profile, '/api/user/session/get', 'includeInfo=true', token, redactor);
     if (typeof session.token === 'string') redactor.add(session.token);
     if (typeof session.username !== 'string') throw new ToolError('UPSTREAM_INVALID', 'The session response has no username', 'Check the selected server API version', 1);
     const cluster = session.info;
@@ -548,18 +548,18 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
     // Topology cannot prove that an asynchronous notification or resync was scheduled.
     if (options.reconcile && ['OP-129', 'OP-130'].includes(contract.id)) return false;
     if (clusterBefore) {
-      const after = options.reconciliation ? await clusterState(options.reconciliation.profile, options.reconciliation.token, undefined) : await clusterState(profile, token, parameters.node);
+      const after = options.reconciliation ? await clusterState(options.reconciliation.profile, options.reconciliation.token, undefined, redactor) : await clusterState(profile, token, parameters.node, redactor);
       return clusterMatches(contract.id, parameters, clusterBefore, after.topology, { before: beforeServerDomain, after: after.serverDomain, replacement: options.reconciliation !== undefined });
     }
     if (contract.id === 'OP-030' && resyncSerial !== undefined) {
-      const serial = await soaSerial(profile, token, parameters);
+      const serial = await soaSerial(profile, token, parameters, redactor);
       const distance = (serial - resyncSerial + 4294967296) % 4294967296;
       return distance > 0 && distance < 2147483648;
     }
     if (!contract.baselinePath || !expected) return false;
     const target = contract.id === 'OP-109' && parameters.newGroup !== undefined ? { ...parameters, group: parameters.newGroup }
       : contract.id === 'OP-092' && parameters.newName !== undefined ? { ...parameters, name: parameters.newName } : parameters;
-    return postconditionHash(await baselineRead(contract, profile, token, target, baselineFields)) === expected;
+    return postconditionHash(await baselineRead(contract, profile, token, target, baselineFields, redactor)) === expected;
   };
   if (options.reconcile) {
     const prior = await journalEntry(path) as { auditId: string; state: string; postconditionHash?: string; resyncSerial?: number };
@@ -574,7 +574,7 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
   }
   let expected: string | undefined;
   if (contract.id === 'OP-093') {
-    const scope = await baselineResponse({ ...contract, baselinePath: '/api/dhcp/scopes/get', baselineTarget: ['name'] }, profile, token, parameters);
+    const scope = await baselineResponse({ ...contract, baselinePath: '/api/dhcp/scopes/get', baselineTarget: ['name'] }, profile, token, parameters, redactor);
     if (!Array.isArray(scope.reservedLeases)) throw new ToolError('UPSTREAM_INVALID', 'Scope reservations are missing', 'Read the selected scope and check the server API version', 1);
     const reservations = scope.reservedLeases.map((row: unknown) => {
       if (!object(row) || typeof row.hardwareAddress !== 'string' || !/^[\da-f]{2}(?:[:-]?[\da-f]{2})*$/i.test(row.hardwareAddress)
@@ -588,19 +588,19 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
       throw new ToolError('CONFLICT', 'A reservation already uses the selected hardware or IP address', 'Read the selected scope reservations and choose an unused address and hardware identifier', 1);
     }
   }
-  if (contract.id === 'OP-030') resyncSerial = await soaSerial(profile, token, parameters);
+  if (contract.id === 'OP-030') resyncSerial = await soaSerial(profile, token, parameters, redactor);
   let expectedState: Awaited<ReturnType<typeof baselineRead>> | undefined;
   if (contract.baselinePath) {
     let baseline: Awaited<ReturnType<typeof baselineRead>> = { selected: {}, preserved: {} };
     if (creatingScope) {
       // The scope setter creates a missing scope but silently modifies an existing one, so creation requires proven absence.
-      const exists = await baselineRead(contract, profile, token, parameters, ['name']).then(() => true, error => {
+      const exists = await baselineRead(contract, profile, token, parameters, ['name'], redactor).then(() => true, error => {
         if (error instanceof ToolError && error.code === 'UPSTREAM_ERROR' && /not found/i.test(error.message)) return false;
         throw error;
       });
       if (exists) throw new ToolError('CONFLICT', 'A scope with this name already exists', 'Supply the exact selected baseline to modify it, or choose an unused scope name', 1);
     } else {
-      const response = await baselineResponse(contract, profile, token, parameters).catch(error => {
+      const response = await baselineResponse(contract, profile, token, parameters, redactor).catch(error => {
         if (contract.id === 'OP-092' && error instanceof ToolError && error.code === 'UPSTREAM_ERROR' && /not found/i.test(error.message)) throw new ToolError(error.code, error.message, 'To create a scope omit the baseline and supply name, startingAddress, endingAddress and subnetMask', 1);
         throw error;
       });
@@ -622,7 +622,7 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
       ]);
     }
     if (contract.id === 'OP-109' && Array.isArray(selected.members) && String(parameters.newGroup ?? parameters.group).toLowerCase() === 'administrators') {
-      const session = await vendorRead(profile, 'user session get', token);
+      const session = await vendorRead(profile, 'user session get', token, redactor);
       redactor.add(session.secret!);
       if (!('username' in session.projection)) throw new ToolError('UPSTREAM_INVALID', 'Authenticated caller identity is missing', 'Check the selected server API version and operation', 1);
       selected.members = baselineValue('members', [...selected.members, session.projection.username]);
@@ -639,6 +639,9 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
     expectedState = { selected, preserved, ...('unchanged' in baseline ? { unchanged: baseline.unchanged } : {}) };
     expected = postconditionHash(expectedState);
     if (typeof baseline.preserved.proxyPassword === 'string') redactor.add(baseline.preserved.proxyPassword);
+    for (const keys of [baseline.selected.tsigKeys, 'unchanged' in baseline ? baseline.unchanged.tsigKeys : undefined]) {
+      if (Array.isArray(keys)) for (const row of keys) if (object(row) && typeof row.sharedSecret === 'string') redactor.add(row.sharedSecret);
+    }
     Object.assign(parameters, baseline.preserved);
   }
   await using credentialStore = ['OP-002', 'OP-005'].includes(contract.id) ? await lockCredentialStore() : undefined;
@@ -680,7 +683,7 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
     // An authentication or authorization refusal arrives before any handler runs, so nothing changed.
     if (mutating && [401, 403].includes(response.status)) {
       let reason: string | undefined;
-      try { reason = vendorMessage(JSON.parse(response.bytes.toString()) as Record<string, unknown>)?.replace(/\.$/, ''); } catch { reason = undefined; }
+      try { reason = vendorMessage(JSON.parse(response.bytes.toString()) as Record<string, unknown>, redactor)?.replace(/\.$/, ''); } catch { reason = undefined; }
       refusal = new ToolError(response.status === 401 ? 'AUTH_REQUIRED' : 'PERMISSION_DENIED', `Server refused the operation with HTTP ${response.status}${reason ? `: ${reason}` : ''}; audit ID ${auditId}${profile.tokenKind === 'single-use' ? '; credential consumed' : ''}`,
         'The server refused this request and nothing changed. Check the selected credential and its server permissions', 1);
       await files.write(path, JSON.stringify({ auditId, digest, operation: capability, state: 'failed', postconditionHash: expected, resyncSerial, clusterBefore, beforeServerDomain }));
@@ -699,13 +702,13 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
       || ['OP-049', 'OP-051'].includes(contract.id) && (parameters.ptr === true || parameters.createPtrZone === true);
     const denied = mutating && accessDenied(value);
     if (unsupported || denied || mutating && object(value) && value.status === 'error' && !mayApplyPartially) {
-      const reason = unsupported ? 'The server does not provide this operation' : vendorMessage(value as Record<string, unknown>)?.replace(/\.$/, '');
+      const reason = unsupported ? 'The server does not provide this operation' : vendorMessage(value as Record<string, unknown>, redactor)?.replace(/\.$/, '');
       refusal = new ToolError(unsupported ? 'UNSUPPORTED_OPERATION' : denied ? 'PERMISSION_DENIED' : 'UPSTREAM_ERROR', `Server refused the operation${reason ? `: ${reason}` : ''}; audit ID ${auditId}${profile.tokenKind === 'single-use' ? '; credential consumed' : ''}`,
         'The server reported an explicit failure; fix the cause and preview again', 1);
       await files.write(path, JSON.stringify({ auditId, digest, operation: capability, state: 'failed', postconditionHash: expected, resyncSerial, clusterBefore, beforeServerDomain }));
       throw refusal;
     }
-    checkStatus(value);
+    checkStatus(value, redactor);
     if (['OP-002', 'OP-003', 'OP-004', 'OP-099'].includes(contract.id)) {
       const credential = ['OP-004', 'OP-099'].includes(contract.id) ? value.response : value;
       if (!object(credential) || typeof credential.token !== 'string' || !credential.token || /[\s\x00-\x1f\x7f]/.test(credential.token)) throw new Error('Issued credential is invalid');
@@ -772,11 +775,11 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
   }
 }
 
-async function identityResponse(profile: Profile, path: string, body: string, token: string): Promise<Record<string, unknown>> {
+async function identityResponse(profile: Profile, path: string, body: string, token: string, redactor: Redactor): Promise<Record<string, unknown>> {
   const response = await vendorRequest(profile, path, body, token, {}, { bytes: 1024 * 1024, elapsedMs: 10000 });
   if (response.status !== 200 || response.contentType !== 'application/json') throw new ToolError('UPSTREAM_INVALID', 'Identity preflight failed', 'Check the selected server and identity', 1);
   let value: unknown;
   try { value = JSON.parse(response.bytes.toString()); } catch { throw new ToolError('UPSTREAM_INVALID', 'Invalid identity response', 'Check the selected API version', 1); }
-  checkStatus(value);
+  checkStatus(value, redactor);
   return value;
 }

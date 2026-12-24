@@ -395,6 +395,12 @@ export async function settingsJourney({ task, directory, env, run, executable, v
     drop = false;
     await success('settings set', main, ['--confirm', lost.preview.digest, '--reconcile', auditId!]);
     state = initial();
+    vendors.responders.set('/api/settings/set', () => ({ status: 403, body: { status: 'error', errorMessage: `Denied for key ${state.tsigKeys[0]!.sharedSecret}.` } }));
+    const keptPreview = await success('settings set', main);
+    const kept = await failure('PERMISSION_DENIED', 'settings set', main, ['--execute', '--confirm', keptPreview.preview.digest]);
+    assert.match(kept.error.message, /Denied for key \[REDACTED\]/);
+    vendors.responders.set('/api/settings/set', settingsResponder!);
+    state = initial();
     reject = true;
     const partial = await success('settings set', main);
     await failure('OUTCOME_UNKNOWN', 'settings set', main, ['--execute', '--confirm', partial.preview.digest]);
