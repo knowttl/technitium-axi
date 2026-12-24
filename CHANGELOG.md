@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.3](https://github.com/knowttl/technitium-axi/compare/technitium-axi-v0.2.2...technitium-axi-v0.2.3) (2026-12-24)
+
+
+### Bug Fixes
+
+* print no new vendor text for refused writes in hosted runs ([#117](https://github.com/knowttl/technitium-axi/issues/117)) ([e7086a7](https://github.com/knowttl/technitium-axi/commit/e7086a7d21cd2c43eb5ee756c2a4a58a8f859bf7))
+
 ## [0.2.2](https://github.com/knowttl/technitium-axi/compare/technitium-axi-v0.2.1...technitium-axi-v0.2.2) (2026-12-24)
 
 
