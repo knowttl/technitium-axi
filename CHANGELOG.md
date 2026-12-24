@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/knowttl/technitium-axi/compare/technitium-axi-v0.2.0...technitium-axi-v0.2.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* check the packaged version against package.json so releases can publish ([#112](https://github.com/knowttl/technitium-axi/issues/112)) ([22f9f5f](https://github.com/knowttl/technitium-axi/commit/22f9f5f1dc8b22e29d2b05b2f9911f73dcb1b3e8))
+
 ## [0.2.0](https://github.com/knowttl/technitium-axi/compare/technitium-axi-v0.1.1...technitium-axi-v0.2.0) (2026-12-23)
 
 
