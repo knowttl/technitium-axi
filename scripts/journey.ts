@@ -331,7 +331,7 @@ try {
   if (paths.includes('native') && !identityTask && !readTask && !writeTask && !closureTask) {
     for (const flag of ['--version', '-v', '-V']) {
       const result = await invoke([flag]);
-      assert.deepEqual(result, { code: 0, stdout: `${setup.response.version}\n`, stderr: '' });
+      assert.deepEqual(result, { code: 0, stdout: `${version}\n`, stderr: '' });
     }
     checks.push('native:installed-version');
     const help = await invoke(['--help']);

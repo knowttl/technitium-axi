@@ -145,10 +145,11 @@ export async function artiumJourney({ temporary, sha256, env, run, packageRoot, 
         administrator: false, roleIds: fixture.seed.granted.includes(identity) ? [role.id] : [] }, admin);
       actors[identity] = await login(identity, `SYNTHETIC-initial-${identity}`, `SYNTHETIC-replacement-${identity}`);
     }
+    const { version } = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'));
     for (const flag of ['--version', '-v', '-V']) {
-      const version = await run(process.execPath, [cli, 'technitium-axi', flag], { env: clientEnv('alpha') });
-      assert.equal(version.code, 0, version.stdout + version.stderr);
-      assert.equal(version.stdout, `${fixture.expected.version}\n`);
+      const shown = await run(process.execPath, [cli, 'technitium-axi', flag], { env: clientEnv('alpha') });
+      assert.equal(shown.code, 0, shown.stdout + shown.stderr);
+      assert.equal(shown.stdout, `${version}\n`);
     }
     const help = await run(process.execPath, [cli, 'technitium-axi', '--help'], { env: clientEnv('alpha') });
     assert.equal(help.code, 0, help.stdout + help.stderr);
@@ -161,7 +162,7 @@ export async function artiumJourney({ temporary, sha256, env, run, packageRoot, 
     const runPath = fixture.request.run.path;
     const result = await success(runPath, { args: ['--version'] }, actors.alpha, 'POST', 'alpha');
     assert.deepEqual(Object.keys(result).sort(), fixture.response.runFields.toSorted());
-    assert.equal(result.stdout, `${fixture.expected.version}\n`);
+    assert.equal(result.stdout, `${version}\n`);
     assert.equal(result.exitCode, 0);
     assert.equal(result.source, 'technitium-axi');
     const denied = await request(runPath, { args: ['--help'] }, actors.beta, 'POST', 'beta');
