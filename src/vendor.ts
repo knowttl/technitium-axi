@@ -58,16 +58,42 @@ function replaceForm(text: string, form: string, replacement: string): string {
   return result + text.slice(from);
 }
 
+// Values shorter than this are hidden in raw, escaped, encoded and full base64 form only,
+// because their base64 cores would be too short to be unambiguous.
+const MIN_ENCODED_SECRET = 8;
+const MARK = '[REDACTED]';
+
 export class Redactor {
   private readonly values = new Set<string>();
   add(value: string): void {
     if (!value) return;
-    for (const form of [value, JSON.stringify(value).slice(1, -1), encodeURIComponent(value), encodeURI(value), Buffer.from(value).toString('base64')]) this.values.add(form);
+    const escaped = JSON.stringify(value).slice(1, -1);
+    // JSON writers may escape / as \/.
+    const forms = [value, escaped, value.replaceAll('/', '\\/'), escaped.replaceAll('/', '\\/'), Buffer.from(value).toString('base64')];
+    // RFC 3986 also escapes ! ' ( ) and *, which encodeURIComponent and encodeURI leave alone.
+    if (value.isWellFormed()) for (const encoded of [encodeURIComponent(value), encodeURI(value)]) forms.push(encoded, encoded.replace(/[!'()*]/g, letter => `%${letter.charCodeAt(0).toString(16).toUpperCase()}`));
+    if (value.length >= MIN_ENCODED_SECRET) {
+      const bytes = Buffer.from(value);
+      // Each of the three byte alignments gives a stable core inside longer base64 text.
+      for (const offset of [0, 1, 2]) {
+        const core = Buffer.concat([Buffer.alloc(offset), bytes]).toString('base64').slice(Math.ceil(offset * 8 / 6), Math.floor((offset + bytes.length) * 8 / 6));
+        forms.push(core, core.replaceAll('+', '-').replaceAll('/', '_'), encodeURIComponent(core), core.replaceAll('/', '\\/'));
+      }
+    }
+    for (const form of forms) this.values.add(form);
   }
   text(value: string): string {
-    for (const secret of [...this.values].sort((a, b) => b.length - a.length)) value = replaceForm(value, secret, '[REDACTED]');
+    for (const secret of [...this.values].sort((a, b) => b.length - a.length)) value = replaceForm(value, secret, MARK);
     return value;
   }
+}
+
+// Hides known credentials, then keeps at most `limit` characters without splitting a mark.
+export function cut(text: string, limit: number, redactor: Redactor): { text: string; cut: boolean } {
+  const hidden = redactor.text(text);
+  if (hidden.length <= limit) return { text: hidden, cut: false };
+  const mark = hidden.lastIndexOf(MARK, limit - 1);
+  return { text: hidden.slice(0, mark !== -1 && mark + MARK.length > limit ? mark : limit), cut: true };
 }
 
 function responseInvalid(): never {
@@ -118,19 +144,22 @@ export async function vendorRequest(profile: Profile, path: string, body: string
 // The vendor raises this exact message from its permission checks, which run before any change is applied.
 export const accessDenied = (value: unknown): boolean => object(value) && value.status === 'error' && value.errorMessage === 'Access was denied.';
 
-export function vendorMessage(value: Record<string, unknown>): string | undefined {
-  return typeof value.errorMessage === 'string' ? value.errorMessage.replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 300) || undefined : undefined;
+export function vendorMessage(value: Record<string, unknown>, redactor: Redactor): string | undefined {
+  return typeof value.errorMessage === 'string' ? cut(redactor.text(value.errorMessage).replace(/[\x00-\x1f\x7f]+/g, ' ').trim(), 300, redactor).text || undefined : undefined;
 }
 
-export function checkStatus(value: unknown): asserts value is Record<string, unknown> {
+export function checkStatus(value: unknown, redactor: Redactor): asserts value is Record<string, unknown> {
   if (!object(value) || typeof value.status !== 'string') responseInvalid();
   if (value.status === 'invalid-token') throw new ToolError('AUTH_REQUIRED', 'The selected credential has expired or is invalid', 'Supply a valid credential for the same profile', 1);
   if (value.status === '2fa-required') throw new ToolError('TWO_FACTOR_REQUIRED', 'The server requires a second authentication factor', 'Supply a previously authenticated credential', 1);
-  if (value.status === 'error') throw new ToolError('UPSTREAM_ERROR', `Server reported an operation failure${vendorMessage(value) ? `: ${vendorMessage(value)}` : ''}`, 'Check the selected identity and operation permissions', 1);
+  if (value.status === 'error') {
+    const message = vendorMessage(value, redactor);
+    throw new ToolError('UPSTREAM_ERROR', `Server reported an operation failure${message ? `: ${message}` : ''}`, 'Check the selected identity and operation permissions', 1);
+  }
   if (value.status !== 'ok') responseInvalid();
 }
 
-export async function vendorRead(profile: Profile, operation: 'status' | 'user session get', token?: string) {
+export async function vendorRead(profile: Profile, operation: 'status' | 'user session get', token: string | undefined, redactor: Redactor) {
   const path = operation === 'status' ? '/api/status' : '/api/user/session/get';
   const body = operation === 'status' ? '' : 'includeInfo=true';
   const response = await vendorRequest(profile, path, body, token, {}, { bytes: 1024 * 1024, elapsedMs: 10000 });
@@ -141,7 +170,7 @@ export async function vendorRead(profile: Profile, operation: 'status' | 'user s
   const bytes = response.bytes;
   let value: unknown;
   try { value = JSON.parse(bytes.toString('utf8')); } catch { responseInvalid(); }
-  checkStatus(value);
+  checkStatus(value, redactor);
   if (operation === 'status') {
     if (typeof value.server !== 'string' || typeof value.hasDefaultCredentials !== 'boolean' || typeof value.ssoEnabled !== 'boolean') responseInvalid();
     return { bytes, projection: { status: 'ok', server: value.server, hasDefaultCredentials: value.hasDefaultCredentials, ssoEnabled: value.ssoEnabled } };

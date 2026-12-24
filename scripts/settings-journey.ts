@@ -394,6 +394,26 @@ export async function settingsJourney({ task, directory, env, run, executable, v
     const auditId = unknown.error.message.match(/audit ID ([a-f0-9-]+)/)![1];
     drop = false;
     await success('settings set', main, ['--confirm', lost.preview.digest, '--reconcile', auditId!]);
+    // A refusal may echo a server secret that the write keeps, drops or does not change.
+    const kept = [
+      ['tsig', (value: string) => { state.tsigKeys[0]!.sharedSecret = value; }, main],
+      ['proxy', (value: string) => { state.proxy!.password = value; }, main],
+      ['proxy-off', (value: string) => { state.proxy!.password = value; }, { parameters: { proxyType: 'None' }, baseline: { proxyType: 'Http' } }],
+      ['web-tls', (value: string) => { state.webServiceTlsCertificatePassword = value; }, main],
+      ['dns-tls', (value: string) => { state.dnsTlsCertificatePassword = value; }, main],
+      ['tls-path', (value: string) => { state.webServiceTlsCertificatePassword = value; }, { parameters: { webServiceTlsCertificatePath: 'new.pfx' }, baseline: { webServiceTlsCertificatePath: 'web.pfx' } }],
+    ] as const;
+    for (const [name, keep, input] of kept) {
+      state = initial();
+      const canary = `SYNTHETIC-kept-${name}-canary`;
+      keep(canary);
+      vendors.responders.set('/api/settings/set', () => ({ status: 403, body: { status: 'error', errorMessage: `Denied for key ${canary}.` } }));
+      const keptPreview = await success('settings set', input);
+      const refused = await failure('PERMISSION_DENIED', 'settings set', input, ['--execute', '--confirm', keptPreview.preview.digest]);
+      assert.match(refused.error.message, /Denied for key \[REDACTED\]/, name);
+      assert.ok(!JSON.stringify(refused).includes(canary), name);
+    }
+    vendors.responders.set('/api/settings/set', settingsResponder!);
     state = initial();
     reject = true;
     const partial = await success('settings set', main);
