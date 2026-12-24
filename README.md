@@ -273,6 +273,7 @@ It returns `UPSTREAM_ERROR`, or `PERMISSION_DENIED` when the server reports `Acc
 Examples are a secondary zone whose primary is unreachable, a resync of a non-secondary zone, or a record that does not exist.
 A missing endpoint (HTTP 404) is a definitive `UNSUPPORTED_OPERATION` refusal.
 HTTP 401 and 403 are definitive `AUTH_REQUIRED` and `PERMISSION_DENIED` refusals for every mutation, because nothing changed, and they pass on the server's message when it sends one.
+A hosted run without a `showSecrets` setting leaves that message out.
 A lost response, any other non-JSON response or an unproven postcondition returns `OUTCOME_UNKNOWN` and an audit ID.
 A cluster write whose topology the caller may not read previews and reports the operation effects with `topology: unknown`, and its receipt and journal entry record `verified: false`.
 Mutations that can apply part of a change before failing keep `OUTCOME_UNKNOWN` for an error response, with an audit ID: operations with a baseline, DHCP scope creation, cluster operations, bulk zone deletion, imports (including DNS-client imports), restore, app installation, update, uninstall and configuration changes, multi-field account and configuration setters, SSO user creation with group membership, zone creation with catalog membership, record renames, and record changes that also create a PTR record or reverse zone; `user logout` reports `revoke-failed` when revocation cannot be confirmed.

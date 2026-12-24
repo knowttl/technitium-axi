@@ -235,6 +235,11 @@ export async function writeJourney({ task, temporary, env, run, executable, vend
     const denied = await failure('PERMISSION_DENIED', 'zone record delete', remove, ['--execute', '--confirm', deniedPreview.preview.digest]);
     assert.match(denied.error.message, /HTTP 403: Access was denied; audit ID/);
     await failure('REPLAY_DENIED', 'zone record delete', remove, ['--execute', '--confirm', deniedPreview.preview.digest]);
+    await configureWrites({ allowWrites: true });
+    const hostedDenied = await success('zone record delete', remove, [], hosted);
+    const quiet = await failure('PERMISSION_DENIED', 'zone record delete', remove, ['--execute', '--confirm', hostedDenied.preview.digest], hosted);
+    assert.match(quiet.error.message, /^Server refused the operation with HTTP 403; audit ID/, 'A hosted run without showSecrets prints no vendor text');
+    await configureWrites();
     vendors.responders.set('/api/zones/records/delete', deleteResponder);
     assert.equal(recordExists, true, 'A refused write changed nothing');
     await configure();
