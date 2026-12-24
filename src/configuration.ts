@@ -137,6 +137,20 @@ export function validateDhcpNetwork(parameters: Record<string, unknown>, current
 }
 
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
+const secretColumns = new Set(['sharedSecret']);
+
+// Every vendor secret in settings values, found by the field list. The server's masks are skipped.
+export function settingSecrets(values: Record<string, unknown>): string[] {
+  const found: string[] = [];
+  for (const [key, value] of Object.entries(values)) {
+    const field = settingsFields[key];
+    if (field?.secret && typeof value === 'string') found.push(value);
+    if (field?.type === 'rows' && Array.isArray(value)) {
+      for (const row of value) if (object(row)) for (const column of field.columns!) if (secretColumns.has(column) && typeof row[column] === 'string') found.push(row[column]);
+    }
+  }
+  return found.filter(value => !/^\**$/.test(value));
+}
 function invalid(): never { throw new ToolError('USAGE', 'Invalid configuration field value', 'Use the configuration field types and row columns shown in inventory'); }
 export function validateConfiguration(field: Field, value: unknown, resolved = false): void {
   if (field.secret && !resolved) {
@@ -154,7 +168,7 @@ export function validateConfiguration(field: Field, value: unknown, resolved = f
       else {
         if (!object(item) || Object.keys(item).length !== field.columns!.length) invalid();
         for (const column of field.columns!) {
-          if (column === 'sharedSecret' && !resolved) { validateConfiguration({ type: 'string', secret: true }, item[column]); continue; }
+          if (secretColumns.has(column) && !resolved) { validateConfiguration({ type: 'string', secret: true }, item[column]); continue; }
           if (['prefix', 'udpLimit', 'tcpLimit', 'code'].includes(column)) {
             if (!Number.isSafeInteger(item[column]) || Number(item[column]) < 0) invalid();
           } else if (typeof item[column] !== 'string' || /[|\x00-\x1f\x7f]/.test(item[column]) || item[column] === '[REDACTED]') invalid();

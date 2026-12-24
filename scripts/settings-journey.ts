@@ -394,11 +394,17 @@ export async function settingsJourney({ task, directory, env, run, executable, v
     const auditId = unknown.error.message.match(/audit ID ([a-f0-9-]+)/)![1];
     drop = false;
     await success('settings set', main, ['--confirm', lost.preview.digest, '--reconcile', auditId!]);
-    state = initial();
-    vendors.responders.set('/api/settings/set', () => ({ status: 403, body: { status: 'error', errorMessage: `Denied for key ${state.tsigKeys[0]!.sharedSecret}.` } }));
-    const keptPreview = await success('settings set', main);
-    const kept = await failure('PERMISSION_DENIED', 'settings set', main, ['--execute', '--confirm', keptPreview.preview.digest]);
-    assert.match(kept.error.message, /Denied for key \[REDACTED\]/);
+    // A refusal may echo a server secret that the write keeps but does not change.
+    for (const [name, keep] of [['tsig', (value: string) => { state.tsigKeys[0]!.sharedSecret = value; }], ['proxy', (value: string) => { state.proxy!.password = value; }]] as const) {
+      state = initial();
+      const kept = `SYNTHETIC-kept-${name}-canary`;
+      keep(kept);
+      vendors.responders.set('/api/settings/set', () => ({ status: 403, body: { status: 'error', errorMessage: `Denied for key ${kept}.` } }));
+      const keptPreview = await success('settings set', main);
+      const refused = await failure('PERMISSION_DENIED', 'settings set', main, ['--execute', '--confirm', keptPreview.preview.digest]);
+      assert.match(refused.error.message, /Denied for key \[REDACTED\]/, name);
+      assert.ok(!JSON.stringify(refused).includes(kept), name);
+    }
     vendors.responders.set('/api/settings/set', settingsResponder!);
     state = initial();
     reject = true;

@@ -13,6 +13,9 @@ declare module '*dist/vendor.js' {
   export const checkStatus: typeof import('../src/vendor.ts').checkStatus;
   export const cut: typeof import('../src/vendor.ts').cut;
 }
+declare module '*dist/configuration.js' {
+  export const settingSecrets: typeof import('../src/configuration.ts').settingSecrets;
+}
 declare module '*dist/reads.js' {
   export const readOperation: typeof import('../src/reads.ts').readOperation;
 }

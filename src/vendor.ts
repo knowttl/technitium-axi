@@ -68,7 +68,8 @@ export class Redactor {
   add(value: string): void {
     if (!value) return;
     const forms = [value, JSON.stringify(value).slice(1, -1), Buffer.from(value).toString('base64')];
-    if (value.isWellFormed()) forms.push(encodeURIComponent(value), encodeURI(value));
+    // RFC 3986 also escapes ! ' ( ) and *, which encodeURIComponent and encodeURI leave alone.
+    if (value.isWellFormed()) for (const encoded of [encodeURIComponent(value), encodeURI(value)]) forms.push(encoded, encoded.replace(/[!'()*]/g, letter => `%${letter.charCodeAt(0).toString(16).toUpperCase()}`));
     if (value.length >= MIN_ENCODED_SECRET) {
       const bytes = Buffer.from(value);
       // Each of the three byte alignments gives a stable core inside longer base64 text.

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { readOperation } from '../dist/reads.js';
+import { settingSecrets } from '../dist/configuration.js';
 import { checkStatus, cut, Redactor } from '../dist/vendor.js';
 
 // Credentials are hidden before any length cut. Synthetic values against a loopback fake only.
@@ -140,4 +141,21 @@ test('text that hiding made longer than its limit is reported as cut', async () 
   const projection = result.projection as unknown as { output: { complete: boolean; truncations?: unknown } };
   assert.equal(projection.output.complete, false);
   assert.deepEqual(projection.output.truncations, { 'response.displayName': { returned: 992, available: 1000 } });
+});
+
+test("hides the RFC 3986 percent form of a secret with ! ' ( ) or *", () => {
+  const redactor = new Redactor();
+  const secret = "SYNTHETIC-it's(a)*canary!/two";
+  redactor.add(secret);
+  const strict = (text: string) => text.replace(/[!'()*]/g, letter => `%${letter.charCodeAt(0).toString(16).toUpperCase()}`);
+  for (const form of [strict(encodeURIComponent(secret)), strict(encodeURIComponent(secret)).replace(/%[0-9A-F]{2}/g, escape => escape.toLowerCase()), strict(encodeURI(secret))]) {
+    assert.match(form, /%2[1789A]/i);
+    assert.equal(redactor.text(`a ${form} b`), 'a [REDACTED] b', form);
+  }
+});
+
+test('settings secrets come from the field list and skip masks', () => {
+  assert.deepEqual(settingSecrets({ defaultRecordTtl: 300, proxyPassword: 'proxy-secret', webServiceTlsCertificatePassword: '************', dnsTlsCertificatePassword: 'tls-secret',
+    tsigKeys: [{ keyName: 'one', sharedSecret: 'tsig-secret', algorithmName: 'hmac-sha256' }, { keyName: 'two', sharedSecret: '', algorithmName: 'hmac-sha256' }] }),
+  ['proxy-secret', 'tls-secret', 'tsig-secret']);
 });

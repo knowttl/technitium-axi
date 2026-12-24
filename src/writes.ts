@@ -10,7 +10,7 @@ import { PrivateFiles } from './private-file.js';
 import { accessDenied, checkStatus, Redactor, vendorMessage, vendorRead, vendorRequest } from './vendor.js';
 import { recordFamilies, recordTypeNames } from './write-contracts.js';
 import type { WriteContract } from './write-contracts.js';
-import { settingsFields, dhcpFields, identityFields, validateIdentity, validateConfiguration, configurationForm, settingValue, dhcpValue, validateDhcp, validateDhcpSetField, validateDhcpNetwork } from './configuration.js';
+import { settingsFields, dhcpFields, identityFields, validateIdentity, validateConfiguration, configurationForm, settingValue, dhcpValue, validateDhcp, validateDhcpSetField, validateDhcpNetwork, settingSecrets } from './configuration.js';
 import { validateUploadArchive } from './archive-contract.js';
 import { clusterState, clusterMatches, clusterPreview, validateCluster, clusterTimers } from './cluster.js';
 import type { ClusterState } from './cluster.js';
@@ -638,9 +638,8 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
     }
     expectedState = { selected, preserved, ...('unchanged' in baseline ? { unchanged: baseline.unchanged } : {}) };
     expected = postconditionHash(expectedState);
-    if (typeof baseline.preserved.proxyPassword === 'string') redactor.add(baseline.preserved.proxyPassword);
-    for (const keys of [baseline.selected.tsigKeys, 'unchanged' in baseline ? baseline.unchanged.tsigKeys : undefined]) {
-      if (Array.isArray(keys)) for (const row of keys) if (object(row) && typeof row.sharedSecret === 'string') redactor.add(row.sharedSecret);
+    if (contract.id === 'OP-080') {
+      for (const values of [baseline.selected, baseline.preserved, 'unchanged' in baseline ? baseline.unchanged : {}]) for (const secret of settingSecrets(values)) redactor.add(secret);
     }
     Object.assign(parameters, baseline.preserved);
   }
