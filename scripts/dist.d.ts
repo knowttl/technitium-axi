@@ -10,4 +10,9 @@ declare module '*dist/private-file.js' {
 }
 declare module '*dist/vendor.js' {
   export const Redactor: typeof import('../src/vendor.ts').Redactor;
+  export const checkStatus: typeof import('../src/vendor.ts').checkStatus;
+  export const cut: typeof import('../src/vendor.ts').cut;
+}
+declare module '*dist/reads.js' {
+  export const readOperation: typeof import('../src/reads.ts').readOperation;
 }

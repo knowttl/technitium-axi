@@ -3,7 +3,7 @@ import { secretHint, type Profile } from './credentials.js';
 import { ToolError } from './errors.js';
 import { readContracts, secretReads } from './read-contracts.js';
 import type { ReadContract, Shape } from './read-contracts.js';
-import { checkStatus, vendorRequest } from './vendor.js';
+import { checkStatus, cut, vendorRequest } from './vendor.js';
 import { validateNode } from './routing.js';
 
 const invalid = (): never => { throw new ToolError('UPSTREAM_INVALID', 'Unexpected server response fields or types', 'Check the selected server API version and operation', 1); };
@@ -161,7 +161,7 @@ export async function readOperation(profile: Profile, command: string, token: st
     if (!expected.includes(response.contentType)) invalid();
     if (contract.kind === 'zip' && (!response.bytes.subarray(0, 2).equals(Buffer.from('PK')) || response.bytes.length < 22)) invalid();
     return { bytes: response.bytes, projection: { status: 'ok', operation: contract.id, ...metadata,
-      ...(contract.kind === 'prometheus-text' ? { text: response.bytes.toString('utf8').slice(0, full ? 100000 : 1000),
+      ...(contract.kind === 'prometheus-text' ? { text: cut(response.bytes.toString('utf8'), full ? 100000 : 1000),
         complete: response.bytes.length <= (full ? 100000 : 1000) } : {}) } };
   }
   const decode = (bytes: Buffer): Record<string, unknown> => {
@@ -260,8 +260,9 @@ export async function readOperation(profile: Profile, command: string, token: st
     if (value === redacted) { hidden = true; return '[REDACTED]'; }
     if (typeof value === 'string') {
       const stringLimit = full ? 1000000 : 1000;
-      if (value.length > stringLimit) { complete = false; truncations[path] = { returned: stringLimit, available: value.length }; }
-      return value.slice(0, stringLimit);
+      const shown = cut(value, stringLimit);
+      if (value.length > stringLimit) { complete = false; truncations[path] = { returned: shown.length, available: value.length }; }
+      return shown;
     }
     if (Array.isArray(value)) {
       if (value.length > rowLimit) { complete = false; truncations[path] = { returned: rowLimit, available: value.length }; }

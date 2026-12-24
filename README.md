@@ -339,6 +339,9 @@ After dispatch they are reported as consumed, or consumed-or-uncertain on an unk
 - `"showSecrets": true` in the profile, or `TECHNITIUM_AXI_SHOW_SECRETS=true` for an environment profile, shows those values.
   The switch is never a command line flag, so an agent cannot turn it on in a call.
 - The selected token, stored sessions and any `token` or `privateKey` field are never shown, whatever the switch says.
+  The selected credential is hidden raw, JSON-escaped, URL-encoded and in base64.
+  A credential of at least 8 characters is also hidden in base64 and base64url at any byte offset, plain, percent-encoded or JSON-escaped.
+  Text is cut to its limit only after credentials are hidden, and a cut never splits a `[REDACTED]` mark.
 - New tokens and two-factor secrets are delivered only to `--result-file`, and any read can save its exact response there, as before.
   `zone export` ordinary output stays metadata only.
 - Config and CA files must be owned by the current user and not writable by group or others.

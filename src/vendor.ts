@@ -58,16 +58,43 @@ function replaceForm(text: string, form: string, replacement: string): string {
   return result + text.slice(from);
 }
 
+// Values shorter than this are hidden in raw, escaped, encoded and full base64 form only,
+// because their base64 cores would be too short to be unambiguous.
+const MIN_ENCODED_SECRET = 8;
+const MARK = '[REDACTED]';
+// One run builds one redactor before it reads any credential, so cuts deep in reads and
+// vendor messages can hide credentials before they shorten text.
+let current: Redactor | undefined;
+
 export class Redactor {
   private readonly values = new Set<string>();
+  constructor() { current = this; }
   add(value: string): void {
     if (!value) return;
-    for (const form of [value, JSON.stringify(value).slice(1, -1), encodeURIComponent(value), encodeURI(value), Buffer.from(value).toString('base64')]) this.values.add(form);
+    const forms = [value, JSON.stringify(value).slice(1, -1), Buffer.from(value).toString('base64')];
+    if (value.isWellFormed()) forms.push(encodeURIComponent(value), encodeURI(value));
+    if (value.length >= MIN_ENCODED_SECRET) {
+      const bytes = Buffer.from(value);
+      // Each of the three byte alignments gives a stable core inside longer base64 text.
+      for (const offset of [0, 1, 2]) {
+        const core = Buffer.concat([Buffer.alloc(offset), bytes]).toString('base64').slice(Math.ceil(offset * 8 / 6), Math.floor((offset + bytes.length) * 8 / 6));
+        forms.push(core, core.replaceAll('+', '-').replaceAll('/', '_'), encodeURIComponent(core), core.replaceAll('/', '\\/'));
+      }
+    }
+    for (const form of forms) this.values.add(form);
   }
   text(value: string): string {
-    for (const secret of [...this.values].sort((a, b) => b.length - a.length)) value = replaceForm(value, secret, '[REDACTED]');
+    for (const secret of [...this.values].sort((a, b) => b.length - a.length)) value = replaceForm(value, secret, MARK);
     return value;
   }
+}
+
+// Hides known credentials, then keeps at most `limit` characters without splitting a mark.
+export function cut(text: string, limit: number): string {
+  const hidden = current ? current.text(text) : text;
+  if (hidden.length <= limit) return hidden;
+  const mark = hidden.lastIndexOf(MARK, limit - 1);
+  return hidden.slice(0, mark !== -1 && mark + MARK.length > limit ? mark : limit);
 }
 
 function responseInvalid(): never {
@@ -119,7 +146,7 @@ export async function vendorRequest(profile: Profile, path: string, body: string
 export const accessDenied = (value: unknown): boolean => object(value) && value.status === 'error' && value.errorMessage === 'Access was denied.';
 
 export function vendorMessage(value: Record<string, unknown>): string | undefined {
-  return typeof value.errorMessage === 'string' ? value.errorMessage.replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 300) || undefined : undefined;
+  return typeof value.errorMessage === 'string' ? cut(value.errorMessage.replace(/[\x00-\x1f\x7f]+/g, ' ').trim(), 300) || undefined : undefined;
 }
 
 export function checkStatus(value: unknown): asserts value is Record<string, unknown> {
