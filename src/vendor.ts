@@ -4,6 +4,22 @@ import type { Profile } from './credentials.js';
 import { ToolError } from './errors.js';
 import { PrivateFiles } from './private-file.js';
 
+// Percent escapes compare with their hex digits in any case. Upper-casing
+// them keeps every index, so a match in the copy is a match in the text.
+const upperEscapes = (text: string): string => text.includes('%') ? text.replace(/%[0-9a-f]{1,2}/gi, (escape) => escape.toUpperCase()) : text;
+
+// Replaces one form in one linear pass.
+function replaceForm(text: string, form: string, replacement: string): string {
+  if (!form.includes('%')) return text.replaceAll(form, replacement);
+  const haystack = upperEscapes(text), needle = upperEscapes(form);
+  let result = '', from = 0;
+  for (let at = haystack.indexOf(needle); at !== -1; at = haystack.indexOf(needle, from)) {
+    result += text.slice(from, at) + replacement;
+    from = at + needle.length;
+  }
+  return result + text.slice(from);
+}
+
 export class Redactor {
   private readonly values = new Set<string>();
   add(value: string): void {
@@ -11,7 +27,7 @@ export class Redactor {
     for (const form of [value, JSON.stringify(value).slice(1, -1), encodeURIComponent(value), encodeURI(value), Buffer.from(value).toString('base64')]) this.values.add(form);
   }
   text(value: string): string {
-    for (const secret of [...this.values].sort((a, b) => b.length - a.length)) value = value.replaceAll(secret, '[REDACTED]');
+    for (const secret of [...this.values].sort((a, b) => b.length - a.length)) value = replaceForm(value, secret, '[REDACTED]');
     return value;
   }
 }
