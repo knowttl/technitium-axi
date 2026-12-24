@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { isIP } from 'node:net';
 import { toASCII } from 'tr46';
-import { lockCredentialStore, writeAllowed } from './credentials.js';
+import { hostedRun, lockCredentialStore, writeAllowed } from './credentials.js';
 import type { Profile } from './credentials.js';
 import { ToolError } from './errors.js';
 import { PrivateFiles } from './private-file.js';
@@ -681,7 +681,10 @@ export async function writeOperation(contract: WriteContract, input: WriteInput,
     // An authentication or authorization refusal arrives before any handler runs, so nothing changed.
     if (mutating && [401, 403].includes(response.status)) {
       let reason: string | undefined;
-      try { reason = vendorMessage(JSON.parse(response.bytes.toString()) as Record<string, unknown>, redactor)?.replace(/\.$/, ''); } catch { reason = undefined; }
+      // A hosted run without the showSecrets setting prints no vendor text here, as before 0.2.
+      if (!hostedRun() || profile.showSecrets !== undefined) {
+        try { reason = vendorMessage(JSON.parse(response.bytes.toString()) as Record<string, unknown>, redactor)?.replace(/\.$/, ''); } catch { reason = undefined; }
+      }
       refusal = new ToolError(response.status === 401 ? 'AUTH_REQUIRED' : 'PERMISSION_DENIED', `Server refused the operation with HTTP ${response.status}${reason ? `: ${reason}` : ''}; audit ID ${auditId}${profile.tokenKind === 'single-use' ? '; credential consumed' : ''}`,
         'The server refused this request and nothing changed. Check the selected credential and its server permissions', 1);
       await files.write(path, JSON.stringify({ auditId, digest, operation: capability, state: 'failed', postconditionHash: expected, resyncSerial, clusterBefore, beforeServerDomain }));
